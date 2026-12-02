@@ -2846,7 +2846,7 @@ export function renderActivePanel(ctx: PanelRenderContext): JSX.Element {
       {currentPanel.kind === 'worktree-new' && <text wrap="word">Enter a branch name (e.g. feat/parallel-tests). Creates a sibling checkout beside this repository and launches a parallel agy-tern session in Tern.</text>}
       {currentPanel.kind === 'confirm' && <col gap="xs">
         <text wrap="word">{currentPanel.detail}</text>
-        {currentPanel.code && <scroll key="overlay-scroll" bar="always" max={{ h: Math.max(6, Math.min(16, ctx.rLayout.inspectBodyMaxH - 6)) }}>
+        {currentPanel.code && <scroll key="overlay-scroll" bar="always" max={{ h: ctx.rLayout.inspectBodyMaxH }}>
           <code lang={currentPanel.codeLang} wrap>{currentPanel.code}</code>
         </scroll>}
       </col>}
