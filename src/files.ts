@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
-import { statSync } from 'node:fs';
+import { realpathSync, statSync } from 'node:fs';
 import { mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
-import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { ImageAttachment, ResourceAttachment } from './contracts';
 import type { Draft } from './draft';
@@ -143,7 +143,7 @@ export async function readClipboardImage(
         const resolved = resolvePastedImagePath(cwd, uri);
         if (!resolved) continue;
         try {
-          return { tried: true, loaded: await readImageAttachment(cwd, resolved) };
+          return { tried: true, loaded: await readImageAttachment(cwd, resolved, { allowExternal: true }) };
         } catch (err) {
           return { tried: true, error: err instanceof Error ? err.message : String(err) };
         }
@@ -317,11 +317,53 @@ export interface GitStatusEntry {
   unstaged?: boolean;
 }
 
+function canonicalPath(target: string): string {
+  const abs = resolve(target);
+  try {
+    return realpathSync(abs);
+  } catch {
+    return abs;
+  }
+}
+
+function isWithinAnyRoot(realTarget: string, roots: readonly string[]): boolean {
+  return roots.some(root => realTarget === root || realTarget.startsWith(`${root}${sep}`));
+}
+
+/** Resolve a target path and verify its realpath stays inside `cwd` or an explicitly allowed `--add-dir` root. */
+export function resolveAllowedWorkspacePath(
+  cwd: string,
+  targetPath: string,
+  extraDirs: readonly string[] = [],
+): { root: string; abs: string; real: string } {
+  const cleaned = targetPath.trim();
+  if (!cleaned || /[\0-\u001f\u007f]/.test(cleaned)) {
+    throw new Error(`Invalid path: ${targetPath}`);
+  }
+  const root = resolve(cwd);
+  const abs = isAbsolute(cleaned) ? resolve(cleaned) : resolve(root, cleaned);
+  const real = canonicalPath(abs);
+  const allowedRoots = [
+    canonicalPath(root),
+    ...extraDirs.map(dir => canonicalPath(isAbsolute(dir) ? dir : resolve(root, dir))),
+  ];
+  if (!isWithinAnyRoot(real, allowedRoots)) {
+    throw new Error('Path must stay inside the active workspace or an allowed --add-dir directory.');
+  }
+  return { root, abs, real };
+}
+
 /** Read a workspace image file safely for ACP image prompt blocks. */
-export async function readImageAttachment(cwd: string, filePath: string): Promise<LoadedImageAttachment> {
+export async function readImageAttachment(
+  cwd: string,
+  filePath: string,
+  options?: { extraDirs?: readonly string[]; allowExternal?: boolean },
+): Promise<LoadedImageAttachment> {
   const mimeType = imageMimeType(filePath);
   if (!mimeType) throw new Error(`Unsupported image format: ${extname(filePath) || filePath}`);
-  const abs = isAbsolute(filePath) ? resolve(filePath) : resolve(cwd, filePath);
+  const abs = options?.allowExternal
+    ? (isAbsolute(filePath) ? resolve(filePath) : resolve(cwd, filePath))
+    : resolveAllowedWorkspacePath(cwd, filePath, options?.extraDirs).abs;
   const info = await stat(abs);
   if (!info.isFile()) throw new Error(`Not a file: ${filePath}`);
   if (info.size > MAX_IMAGE_BYTES) {
@@ -966,10 +1008,10 @@ export async function listDirectoryEntriesPreview(
   cwd: string,
   dirPath: string,
   limit = 120,
+  extraDirs: readonly string[] = [],
 ): Promise<DirectoryPreview> {
-  const root = resolve(cwd);
   const cleanInput = trimTrailingSlash(dirPath.trim());
-  const abs = isAbsolute(cleanInput) ? resolve(cleanInput) : resolve(root, cleanInput);
+  const { root, abs } = resolveAllowedWorkspacePath(cwd, cleanInput || '.', extraDirs);
   const info = await stat(abs);
   if (!info.isDirectory()) throw new Error(`Not a directory: ${dirPath}`);
   const rawEntries = (await readdir(abs, { withFileTypes: true }))
@@ -1011,13 +1053,14 @@ export async function loadDirectorySummaryResources(
   cwd: string,
   dirPaths: readonly string[],
   maxEntriesPerDir = 80,
+  extraDirs: readonly string[] = [],
 ): Promise<ResourceAttachment[]> {
   const resources: ResourceAttachment[] = [];
   const root = resolve(cwd);
   for (const dirPath of dirPaths) {
     try {
-      const preview = await listDirectoryEntriesPreview(root, dirPath, maxEntriesPerDir);
-      const abs = isAbsolute(dirPath) ? resolve(trimTrailingSlash(dirPath)) : resolve(root, trimTrailingSlash(dirPath));
+      const preview = await listDirectoryEntriesPreview(root, dirPath, maxEntriesPerDir, extraDirs);
+      const { abs } = resolveAllowedWorkspacePath(root, trimTrailingSlash(dirPath) || '.', extraDirs);
       const lines = preview.entries.map(item =>
         `- ${item.kind === 'dir' ? ensureTrailingSlash(item.name) : item.name}${item.ignored ? ' [gitignored]' : ''}`);
       if (preview.truncated) lines.push(`... (${preview.totalCount - preview.entries.length} more entries)`);
@@ -1077,9 +1120,13 @@ export async function writeTranscriptExport(cwd: string, contents: string, reque
 }
 
 /** Read a bounded UTF-8 text preview of a workspace file for inline inspection. */
-export async function readWorkspaceTextPreview(cwd: string, filePath: string, maxBytes = 64 * 1024): Promise<{ path: string; text: string; truncated: boolean }> {
-  const root = resolve(cwd);
-  const abs = isAbsolute(filePath) ? resolve(filePath) : resolve(root, filePath);
+export async function readWorkspaceTextPreview(
+  cwd: string,
+  filePath: string,
+  maxBytes = 64 * 1024,
+  extraDirs: readonly string[] = [],
+): Promise<{ path: string; text: string; truncated: boolean }> {
+  const { root, abs } = resolveAllowedWorkspacePath(cwd, filePath, extraDirs);
   const info = await stat(abs);
   if (!info.isFile()) throw new Error(`Not a file: ${filePath}`);
   const buffer = await readFile(abs);
@@ -1097,13 +1144,14 @@ export async function loadEmbeddedResourceAttachments(
   cwd: string,
   filePaths: readonly string[],
   maxBytesPerFile = 64 * 1024,
+  extraDirs: readonly string[] = [],
 ): Promise<{ resources: ResourceAttachment[]; overflowPaths: string[] }> {
   const resources: ResourceAttachment[] = [];
   const overflowPaths: string[] = [];
   const root = resolve(cwd);
   for (const filePath of filePaths) {
     try {
-      const abs = isAbsolute(filePath) ? resolve(filePath) : resolve(root, filePath);
+      const { abs } = resolveAllowedWorkspacePath(root, filePath, extraDirs);
       const info = await stat(abs);
       if (!info.isFile() || info.size > maxBytesPerFile) {
         overflowPaths.push(filePath);
@@ -1164,6 +1212,7 @@ function resolveSafeWorkspaceRelPath(
   const abs = isAbsolute(cleaned) ? resolve(cleaned) : resolve(root, cleaned);
   const rel = relative(root, abs);
   if (!rel || rel.startsWith('..') || isAbsolute(rel)) return undefined;
+  if (!isWithinAnyRoot(canonicalPath(abs), [canonicalPath(root)])) return undefined;
   return { root, abs, rel };
 }
 

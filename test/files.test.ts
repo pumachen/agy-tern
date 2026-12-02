@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -184,18 +184,26 @@ describe('workspace @file mention helpers', () => {
   test('indexes --add-dir roots and builds embeddedContext resources safely', async () => {
     const dir = await tempDir();
     const extra = await tempDir();
+    const outside = await tempDir();
     await writeFile(join(dir, 'main.ts'), 'console.log(1);\n');
     await writeFile(join(extra, 'shared.ts'), 'export const x = 42;\n');
+    await writeFile(join(outside, 'secret.txt'), 'TOP_SECRET\n');
     await writeFile(join(dir, 'bin.dat'), Uint8Array.from([0, 1, 2, 3]));
+    await symlink(join(outside, 'secret.txt'), join(dir, 'escape.txt'));
 
     const indexed = await listWorkspaceFiles(dir, 100, [extra]);
     expect(indexed).toEqual(['bin.dat', 'main.ts', join(extra, 'shared.ts')]);
 
-    const embedded = await loadEmbeddedResourceAttachments(dir, ['main.ts', join(extra, 'shared.ts'), 'bin.dat']);
+    const embedded = await loadEmbeddedResourceAttachments(dir, ['main.ts', join(extra, 'shared.ts'), join(outside, 'secret.txt'), 'escape.txt', 'bin.dat'], 64 * 1024, [extra]);
     expect(embedded.resources).toHaveLength(2);
     expect(embedded.resources[0]?.text).toBe('console.log(1);\n');
     expect(embedded.resources[1]?.text).toBe('export const x = 42;\n');
-    expect(embedded.overflowPaths).toEqual(['bin.dat']);
+    expect(embedded.overflowPaths).toEqual([join(outside, 'secret.txt'), 'escape.txt', 'bin.dat']);
+
+    await expect(readWorkspaceTextPreview(dir, join(outside, 'secret.txt'))).rejects.toThrow('active workspace');
+    await expect(readWorkspaceTextPreview(dir, 'escape.txt')).rejects.toThrow('active workspace');
+    await expect(listDirectoryEntriesPreview(dir, outside)).rejects.toThrow('active workspace');
+    expect((await readWorkspaceTextPreview(dir, join(extra, 'shared.ts'), 64 * 1024, [extra])).text).toBe('export const x = 42;\n');
   });
 
   test('guards git file diff lookups against invalid flags or workspace escapes', async () => {

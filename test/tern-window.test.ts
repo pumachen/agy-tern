@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildAttentionSequence, buildProgramStatusSequence, buildProgressSequence, emitProgramStatus, isSafeExternalUrl, openExternalUrl, openInTernSplit, openOfficialAgyInTernSplit, resolveTernTarget, runCommandInTernSplit, sendDesktopNotification, sendTerminalAttention, startAgyMicServe } from '../src/tern-window';
@@ -19,11 +19,22 @@ afterEach(async () => {
 describe('Tern window and notification helpers', () => {
   test('validates file paths and optional line numbers for tern open', async () => {
     const dir = await tempDir();
+    const extraDir = await tempDir();
+    const outsideDir = await tempDir();
     const targetFile = join(dir, 'sample.ts');
+    const extraFile = join(extraDir, 'extra.ts');
+    const outsideFile = join(outsideDir, 'secret.ts');
+    const escapeLink = join(dir, 'escape.ts');
     await writeFile(targetFile, 'export const a = 1;\n', 'utf8');
+    await writeFile(extraFile, 'export const b = 2;\n', 'utf8');
+    await writeFile(outsideFile, 'export const secret = 3;\n', 'utf8');
+    await symlink(outsideFile, escapeLink);
 
     expect(resolveTernTarget(dir, 'sample.ts')).toBe(targetFile);
     expect(resolveTernTarget(dir, 'sample.ts', 12)).toBe(`${targetFile}:12`);
+    expect(resolveTernTarget(dir, extraFile, undefined, [extraDir])).toBe(extraFile);
+    expect(() => resolveTernTarget(dir, outsideFile)).toThrow('active workspace');
+    expect(() => resolveTernTarget(dir, 'escape.ts')).toThrow('active workspace');
     expect(() => resolveTernTarget(dir, '--split')).toThrow('Invalid file target');
     expect(() => resolveTernTarget(dir, 'missing.ts')).toThrow('File not found on disk');
   });

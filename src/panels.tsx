@@ -123,7 +123,7 @@ export type Panel =
   | { kind: 'worktrees' }
   | { kind: 'worktree-new' }
   | { kind: 'rewind' }
-  | { kind: 'confirm'; title: string; detail: string; actionLabel: string; returnTo?: Panel; onConfirm(): void }
+  | { kind: 'confirm'; title: string; detail: string; code?: string; codeLang?: string; actionLabel: string; returnTo?: Panel; onConfirm(): void }
   | { kind: 'inspect'; title: string; subtitle?: string; item: InspectTarget }
   | { kind: 'doc-review' }
   | { kind: 'keys' }
@@ -2844,7 +2844,12 @@ export function renderActivePanel(ctx: PanelRenderContext): JSX.Element {
       {currentPanel.kind === 'plugin-install' && <text wrap="word">Enter a local plugin directory path or `plugin@marketplace` identifier. Executed via `agy plugin install`.</text>}
       {currentPanel.kind === 'plugin-import' && <text wrap="word">Enter `claude`, `gemini`, or a local plugin directory to import. Executed via `agy plugin import`.</text>}
       {currentPanel.kind === 'worktree-new' && <text wrap="word">Enter a branch name (e.g. feat/parallel-tests). Creates a sibling checkout beside this repository and launches a parallel agy-tern session in Tern.</text>}
-      {currentPanel.kind === 'confirm' && <text wrap="word">{currentPanel.detail}</text>}
+      {currentPanel.kind === 'confirm' && <col gap="xs">
+        <text wrap="word">{currentPanel.detail}</text>
+        {currentPanel.code && <scroll key="overlay-scroll" bar="always" max={{ h: Math.max(6, Math.min(16, ctx.rLayout.inspectBodyMaxH - 6)) }}>
+          <code lang={currentPanel.codeLang} wrap>{currentPanel.code}</code>
+        </scroll>}
+      </col>}
       {currentPanel.kind !== 'permissions' && currentPanel.kind !== 'account' && currentPanel.kind !== 'account-switch' && currentPanel.kind !== 'confirm' && <input key="query"
         aria={currentPanel.kind === 'rename' ? 'Local conversation name' : currentPanel.kind === 'template-save' ? 'Template name'
           : currentPanel.kind === 'mcp-add' ? 'MCP server command'

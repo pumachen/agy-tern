@@ -27,6 +27,7 @@ export const DEFAULT_GITHUB_REPO = 'oktavsm/agy-tern';
 export const CURRENT_VERSION: string = pkg.version;
 
 const VALID_TAG_RE = /^v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
+const VALID_REPO_RE = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
 const PASSIVE_CHECK_TTL_MS = 24 * 60 * 60 * 1000;
 
 export type InstallLocation =
@@ -59,6 +60,55 @@ export function normalizeTag(raw: string): string {
     throw new Error(`Invalid release version/tag "${raw}". Expected semver such as v0.2.0.`);
   }
   return trimmed.startsWith('v') ? trimmed : `v${trimmed}`;
+}
+
+/** Validate a GitHub repository identifier strictly as `OWNER/REPO`. */
+export function validateGithubRepo(raw: string): string {
+  const trimmed = raw.trim();
+  if (!VALID_REPO_RE.test(trimmed)) {
+    throw new Error(`Invalid GitHub repository "${raw}". Expected OWNER/REPO.`);
+  }
+  const [owner, name] = trimmed.split('/');
+  if (!owner || !name || owner === '.' || owner === '..' || name === '.' || name === '..') {
+    throw new Error(`Invalid GitHub repository "${raw}". Expected OWNER/REPO.`);
+  }
+  return trimmed;
+}
+
+/** Validate `tar -tzf` entry paths against absolute paths and `..` path traversal (Tar Slip). */
+export function validateTarPaths(pathsListing: string): void {
+  for (const rawLine of pathsListing.split(/\r?\n/)) {
+    const entry = rawLine.trim();
+    if (!entry) continue;
+    if (entry.includes('\0') || entry.startsWith('/') || entry.includes('\\')) {
+      throw new Error(`Unsafe archive entry path rejected: ${entry}`);
+    }
+    const segments = entry.split('/');
+    if (segments.some(seg => seg === '..')) {
+      throw new Error(`Unsafe archive path traversal rejected: ${entry}`);
+    }
+  }
+}
+
+/** Validate `tar -tvzf` verbose listing to reject symlinks, hardlinks, and special device files. */
+export function validateTarVerboseListing(verboseListing: string): void {
+  for (const rawLine of verboseListing.split(/\r?\n/)) {
+    const line = rawLine.trimStart();
+    if (!line) continue;
+    const fileType = line[0];
+    if (fileType !== '-' && fileType !== 'd') {
+      throw new Error(`Unsafe archive entry type (${fileType}) rejected: ${line}`);
+    }
+  }
+}
+
+async function assertSafeTarArchive(archiveFile: string): Promise<void> {
+  const [{ stdout: pathsOut }, { stdout: verboseOut }] = await Promise.all([
+    execFileAsync('tar', ['-tzf', archiveFile], { maxBuffer: 4 * 1024 * 1024 }),
+    execFileAsync('tar', ['-tvzf', archiveFile], { maxBuffer: 4 * 1024 * 1024 }),
+  ]);
+  validateTarPaths(pathsOut);
+  validateTarVerboseListing(verboseOut);
 }
 
 /** Compare two semver strings (with optional leading "v"). Returns -1, 0, or 1. */
@@ -158,7 +208,7 @@ export async function resolveLatestTag(opts?: {
   fetchFn?: FetchLike;
   signal?: AbortSignal;
 }): Promise<string> {
-  const repo = opts?.repo ?? DEFAULT_GITHUB_REPO;
+  const repo = validateGithubRepo(opts?.repo ?? DEFAULT_GITHUB_REPO);
   const fetchFn = opts?.fetchFn ?? fetch;
   const latestUrl = `https://github.com/${repo}/releases/latest`;
   const response = await fetchFn(latestUrl, {
@@ -217,7 +267,7 @@ export async function runSelfUpdate(opts?: SelfUpdateOptions): Promise<{
   mode: 'git' | 'release';
 }> {
   const log = opts?.log ?? ((line: string) => console.log(line));
-  const repo = opts?.repo ?? DEFAULT_GITHUB_REPO;
+  const repo = validateGithubRepo(opts?.repo ?? DEFAULT_GITHUB_REPO);
   const fetchFn = opts?.fetchFn ?? fetch;
   const location = detectInstallLocation(opts?.entryPath, opts?.dataDir);
   const currentTag = normalizeTag(CURRENT_VERSION);
@@ -293,6 +343,7 @@ export async function runSelfUpdate(opts?: SelfUpdateOptions): Promise<{
   try {
     mkdirSync(extractDir, { recursive: true });
     writeFileSync(archiveFile, archiveBytes);
+    await assertSafeTarArchive(archiveFile);
     await execFileAsync('tar', ['-xzf', archiveFile, '-C', extractDir]);
 
     const entries = readdirSync(extractDir);

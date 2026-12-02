@@ -66,6 +66,11 @@ EOF
   esac
 done
 
+if [[ ! "$REPO" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ || "$REPO" == "."/* || "$REPO" == ".."/* || "$REPO" == */"." || "$REPO" == */".." ]]; then
+  printf 'Error: invalid GitHub repository "%s". Expected OWNER/REPO.\n' "$REPO" >&2
+  exit 1
+fi
+
 if [[ "$UNINSTALL" -eq 1 ]]; then
   if [[ -L "$TARGET_LINK" ]]; then
     rm -f "$TARGET_LINK"
@@ -240,6 +245,28 @@ verify_sha256() {
   fi
 }
 
+verify_tar_safety() {
+  local archive_file="$1"
+  local entry
+  while IFS= read -r entry; do
+    [[ -z "$entry" ]] && continue
+    if [[ "$entry" == /* || "$entry" == *\\* || "$entry" == ".." || "$entry" == ".."/* || "$entry" == */".." || "$entry" == */".."/* ]]; then
+      printf 'Error: unsafe archive path rejected: %s\n' "$entry" >&2
+      exit 1
+    fi
+  done < <(tar -tzf "$archive_file")
+
+  local line first_char
+  while IFS= read -r line; do
+    [[ -z "$line" ]] && continue
+    first_char="${line:0:1}"
+    if [[ "$first_char" != "-" && "$first_char" != "d" ]]; then
+      printf 'Error: unsafe archive entry type (%s) rejected: %s\n' "$first_char" "$line" >&2
+      exit 1
+    fi
+  done < <(tar -tvzf "$archive_file")
+}
+
 SRC_PATH="${BASH_SOURCE[0]:-}"
 LOCAL_ROOT=""
 if [[ -z "$TAG_OVERRIDE" && -n "$SRC_PATH" && -e "$SRC_PATH" ]]; then
@@ -355,6 +382,7 @@ else
 
   printf 'Verifying SHA-256 checksum...\n'
   verify_sha256 "$TMP_DIR/SHA256SUMS.txt" "$TMP_DIR/${ARCHIVE_NAME}"
+  verify_tar_safety "$TMP_DIR/${ARCHIVE_NAME}"
 
   mkdir -p "$TMP_DIR/extract"
   tar -xzf "$TMP_DIR/${ARCHIVE_NAME}" -C "$TMP_DIR/extract"

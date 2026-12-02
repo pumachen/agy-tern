@@ -1,6 +1,6 @@
 import { execFile, spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
-import { isAbsolute, resolve } from 'node:path';
+import { existsSync, realpathSync } from 'node:fs';
+import { isAbsolute, resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);
@@ -11,8 +11,26 @@ export interface TernOpenResult {
   error?: string;
 }
 
-/** Check whether a target path is safe to pass to `tern open`. */
-export function resolveTernTarget(cwd: string, filePath: string, line?: number): string {
+function canonicalRoot(target: string): string {
+  const abs = resolve(target);
+  try {
+    return realpathSync(abs);
+  } catch {
+    return abs;
+  }
+}
+
+function isWithinAnyRoot(realTarget: string, roots: readonly string[]): boolean {
+  return roots.some(root => realTarget === root || realTarget.startsWith(`${root}${sep}`));
+}
+
+/** Check whether a target path is safe to pass to `tern open` and stays inside allowed workspace roots. */
+export function resolveTernTarget(
+  cwd: string,
+  filePath: string,
+  line?: number,
+  extraDirs: readonly string[] = [],
+): string {
   const cleaned = filePath.trim();
   if (!cleaned || cleaned.startsWith('-') || /[\0-\u001f\u007f]/.test(cleaned)) {
     throw new Error(`Invalid file target: ${filePath}`);
@@ -20,6 +38,14 @@ export function resolveTernTarget(cwd: string, filePath: string, line?: number):
   const abs = isAbsolute(cleaned) ? resolve(cleaned) : resolve(cwd, cleaned);
   if (!existsSync(abs)) {
     throw new Error(`File not found on disk: ${filePath}`);
+  }
+  const realTarget = canonicalRoot(abs);
+  const allowedRoots = [
+    canonicalRoot(cwd),
+    ...extraDirs.map(dir => canonicalRoot(isAbsolute(dir) ? dir : resolve(cwd, dir))),
+  ];
+  if (!isWithinAnyRoot(realTarget, allowedRoots)) {
+    throw new Error(`Target path must stay inside the active workspace or an allowed --add-dir directory: ${filePath}`);
   }
   if (line !== undefined && Number.isInteger(line) && line > 0) {
     return `${abs}:${line}`;
@@ -64,11 +90,11 @@ function runTernSubcommand(
 export async function openInTernSplit(
   cwd: string,
   filePath: string,
-  options: { line?: number; mode?: 'right' | 'down' | 'tab' | 'preview'; ternBin?: string } = {},
+  options: { line?: number; mode?: 'right' | 'down' | 'tab' | 'preview'; ternBin?: string; extraDirs?: readonly string[] } = {},
 ): Promise<TernOpenResult> {
   let target: string;
   try {
-    target = resolveTernTarget(cwd, filePath, options.line);
+    target = resolveTernTarget(cwd, filePath, options.line, options.extraDirs);
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : String(error) };
   }

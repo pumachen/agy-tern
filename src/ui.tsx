@@ -321,7 +321,7 @@ export async function runNativeChat(options: AgentOptions, launch?: ChatLaunchSt
     if (followedSplitKeys.has(dedupeKey)) return;
     if (followedSplitKeys.size >= 128) followedSplitKeys.clear();
     followedSplitKeys.add(dedupeKey);
-    void openInTernSplit(options.cwd, targetPath, { mode: 'preview', ...(targetLine ? { line: targetLine } : {}) }).catch(() => {});
+    void openInTernSplit(options.cwd, targetPath, { mode: 'preview', ...(targetLine ? { line: targetLine } : {}), extraDirs: options.additionalDirectories }).catch(() => {});
   }
 
   let listedSessions: SessionInfo[] = [];
@@ -1211,7 +1211,7 @@ export async function runNativeChat(options: AgentOptions, launch?: ChatLaunchSt
     try {
       const info = statSync(abs);
       if (info.isDirectory()) {
-        void listDirectoryEntriesPreview(options.cwd, abs).then(pv => {
+        void listDirectoryEntriesPreview(options.cwd, abs, 120, options.additionalDirectories).then(pv => {
           if (!quitting) openInspect(pv.path, { type: 'dir', preview: pv }, pv.path);
         }).catch(err => {
           if (!quitting) showToast('Cannot inspect directory', err instanceof Error ? err.message : label);
@@ -1225,7 +1225,7 @@ export async function runNativeChat(options: AgentOptions, launch?: ChatLaunchSt
       openInspect(basename(label), { type: 'image-path', path: abs }, subtitle);
       return;
     }
-    void readWorkspaceTextPreview(options.cwd, abs).then(pv => {
+    void readWorkspaceTextPreview(options.cwd, abs, 64 * 1024, options.additionalDirectories).then(pv => {
       if (!quitting) openInspect(basename(label), { type: 'file', path: pv.path, content: pv.text, truncated: pv.truncated }, subtitle);
     }).catch(err => {
       if (!quitting) showToast('Cannot open file', err instanceof Error ? err.message : label);
@@ -1872,7 +1872,7 @@ export async function runNativeChat(options: AgentOptions, launch?: ChatLaunchSt
   }
 
   function openSplit(filePath: string, line?: number): void {
-    void openInTernSplit(options.cwd, filePath, { line }).then(result => {
+    void openInTernSplit(options.cwd, filePath, { line, extraDirs: options.additionalDirectories }).then(result => {
       if (quitting) return;
       if (result.ok && result.target) showToast('Opened in Tern split', formatPathLabel(result.target, options.cwd));
       else showToast('Could not open Tern split', result.error ?? 'Unknown error');
@@ -2204,11 +2204,13 @@ export async function runNativeChat(options: AgentOptions, launch?: ChatLaunchSt
   function promptRunCommand(command: string): void {
     const trimmed = command.trim();
     if (!trimmed || permissions.length || quitting) return;
-    const preview = trimmed.replace(/\s+/g, ' ').slice(0, 120);
+    const preview = trimmed.replace(/\s+/g, ' ').slice(0, 48);
     openPanel({
       kind: 'confirm',
       title: 'Run command in Tern split?',
-      detail: `Executes in ${options.cwd}: ${preview}${trimmed.length > 120 ? '...' : ''}`,
+      detail: `Executes in ${options.cwd} via /bin/sh -lc (review full command below):`,
+      code: trimmed,
+      codeLang: 'sh',
       actionLabel: 'Run in split',
       returnTo: panel,
       onConfirm: () => {
@@ -2218,7 +2220,7 @@ export async function runNativeChat(options: AgentOptions, launch?: ChatLaunchSt
         surface?.focus(DOCK_DRAFT_ID);
         void runCommandInTernSplit(options.cwd, trimmed).then(result => {
           if (quitting) return;
-          if (result.ok) showToast('Running in Tern split', preview.slice(0, 48));
+          if (result.ok) showToast('Running in Tern split', preview);
           else showToast('Could not run in Tern split', result.error ?? 'Unknown error');
         });
       },
@@ -2796,7 +2798,7 @@ export async function runNativeChat(options: AgentOptions, launch?: ChatLaunchSt
           const targetPath = args.trim();
           if (targetPath) {
             const abs = resolve(options.cwd, targetPath);
-            void readWorkspaceTextPreview(options.cwd, abs).then(pv => {
+            void readWorkspaceTextPreview(options.cwd, abs, 64 * 1024, options.additionalDirectories).then(pv => {
               if (!quitting) openDocReview(basename(pv.path), pv.text, pv.path);
             }).catch(err => {
               if (!quitting) showToast('Cannot open doc', err instanceof Error ? err.message : targetPath);
@@ -2969,8 +2971,8 @@ export async function runNativeChat(options: AgentOptions, launch?: ChatLaunchSt
       if (quitting || disconnected) return;
       if (activeAgent.promptCapabilities?.embeddedContext && (attachedFilePaths.length || attachedDirPaths.length)) {
         const [fileLoaded, dirLoaded] = await Promise.all([
-          attachedFilePaths.length ? loadEmbeddedResourceAttachments(options.cwd, attachedFilePaths) : Promise.resolve({ resources: [], overflowPaths: [] }),
-          attachedDirPaths.length ? loadDirectorySummaryResources(options.cwd, attachedDirPaths) : Promise.resolve([]),
+          attachedFilePaths.length ? loadEmbeddedResourceAttachments(options.cwd, attachedFilePaths, 64 * 1024, options.additionalDirectories) : Promise.resolve({ resources: [], overflowPaths: [] }),
+          attachedDirPaths.length ? loadDirectorySummaryResources(options.cwd, attachedDirPaths, 80, options.additionalDirectories) : Promise.resolve([]),
         ]);
         resources.push(...fileLoaded.resources, ...dirLoaded);
       }
@@ -3279,7 +3281,7 @@ export async function runNativeChat(options: AgentOptions, launch?: ChatLaunchSt
       const inlineTok = inlineAttachmentToken(filePath, 'image');
       if (mention || !st.draft.text.includes(inlineTok)) st.draft = applyInline(st.draft, inlineTok);
       render();
-      void readImageAttachment(options.cwd, filePath).then(loaded => {
+      void readImageAttachment(options.cwd, filePath, { extraDirs: options.additionalDirectories }).then(loaded => {
         const currentSt = stateManager.getActive();
         if (!quitting && !currentSt.attachedImages.some(item => item.path === loaded.path)) {
           currentSt.attachedImages = [...currentSt.attachedImages, loaded];
@@ -3669,7 +3671,7 @@ export async function runNativeChat(options: AgentOptions, launch?: ChatLaunchSt
       },
       onLoadGitDiffPreview: loadGitDiffPreview,
       onInspectGitFile: filePath => {
-        void readWorkspaceTextPreview(options.cwd, filePath).then(preview => {
+        void readWorkspaceTextPreview(options.cwd, filePath, 64 * 1024, options.additionalDirectories).then(preview => {
           if (!quitting) openInspect(basename(filePath), { type: 'file', path: preview.path, content: preview.text, truncated: preview.truncated }, filePath);
         }).catch(() => {});
       },
@@ -3691,7 +3693,7 @@ export async function runNativeChat(options: AgentOptions, launch?: ChatLaunchSt
         surface?.reveal(`main.conversation.${targetEntry.id}`, 'start');
       },
       onInspectDirPath: dirPath => {
-        void listDirectoryEntriesPreview(options.cwd, dirPath).then(pv => {
+        void listDirectoryEntriesPreview(options.cwd, dirPath, 120, options.additionalDirectories).then(pv => {
           if (!quitting) openInspect(pv.path, { type: 'dir', preview: pv }, pv.path);
         }).catch(() => {});
       },
@@ -4274,7 +4276,7 @@ export async function runNativeChat(options: AgentOptions, launch?: ChatLaunchSt
                 removable
                 onAction={{
                   preview: () => {
-                    void readWorkspaceTextPreview(options.cwd, file).then(pv => {
+                    void readWorkspaceTextPreview(options.cwd, file, 64 * 1024, options.additionalDirectories).then(pv => {
                       if (!quitting) openInspect(basename(file), { type: 'file', path: pv.path, content: pv.text, truncated: pv.truncated }, file);
                     }).catch(() => {});
                   },
@@ -4302,7 +4304,7 @@ export async function runNativeChat(options: AgentOptions, launch?: ChatLaunchSt
                   removable
                   onAction={{
                     preview: () => {
-                      void listDirectoryEntriesPreview(options.cwd, dir).then(pv => {
+                      void listDirectoryEntriesPreview(options.cwd, dir, 120, options.additionalDirectories).then(pv => {
                         if (!quitting) openInspect(pv.path, { type: 'dir', preview: pv }, pv.path);
                       }).catch(() => {});
                     },
@@ -4317,7 +4319,7 @@ export async function runNativeChat(options: AgentOptions, launch?: ChatLaunchSt
                   removable
                   onAction={{
                     preview: () => {
-                      void readWorkspaceTextPreview(options.cwd, file).then(pv => {
+                      void readWorkspaceTextPreview(options.cwd, file, 64 * 1024, options.additionalDirectories).then(pv => {
                         if (!quitting) openInspect(basename(file), { type: 'file', path: pv.path, content: pv.text, truncated: pv.truncated }, file);
                       }).catch(() => {});
                     },
@@ -5103,7 +5105,7 @@ export async function runNativeChat(options: AgentOptions, launch?: ChatLaunchSt
                 ? '.'
                 : undefined;
             if (parentDir) {
-              void listDirectoryEntriesPreview(options.cwd, parentDir).then(pv => {
+              void listDirectoryEntriesPreview(options.cwd, parentDir, 120, options.additionalDirectories).then(pv => {
                 if (!quitting) openInspect(pv.path, { type: 'dir', preview: pv }, pv.path);
               }).catch(() => {});
             }

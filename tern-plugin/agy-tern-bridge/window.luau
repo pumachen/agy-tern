@@ -567,6 +567,44 @@ if tern.carly then
 		return { focused = target.id, state = target.state }
 	end)
 
+	local function sanitize_dispatch_prompt(raw: string): string
+		local no_ctrl = string.gsub(raw, "[%z\1-\8\11-\31\127]", "")
+		local single_line = string.gsub(no_ctrl, "[\r\n]+", " ")
+		return (string.gsub(single_line, "^%s*(.-)%s*$", "%1"))
+	end
+
+	local function validate_worktree_branch_name(raw: any): (string?, string?)
+		if type(raw) ~= "string" then
+			return nil, nil
+		end
+		local branch = string.gsub(raw, "^%s*(.-)%s*$", "%1")
+		if branch == "" or #branch > 120 then
+			return nil, nil
+		end
+		local first = string.sub(branch, 1, 1)
+		local last = string.sub(branch, -1)
+		if first == "-" or first == "/" or last == "/" or last == "." then
+			return nil, nil
+		end
+		if
+			string.find(branch, "..", 1, true)
+			or string.find(branch, "@{", 1, true)
+			or string.find(branch, "//", 1, true)
+			or string.find(branch, "[%c%s~^:?*%[\\]")
+		then
+			return nil, nil
+		end
+		local slug = string.gsub(branch, "[^%w%._%-]+", "-")
+		slug = string.gsub(slug, "%-+", "-")
+		slug = string.gsub(slug, "^[%-%.]+", "")
+		slug = string.gsub(slug, "[%-%.]+$", "")
+		slug = string.sub(slug, 1, 64)
+		if slug == "" then
+			return nil, nil
+		end
+		return branch, slug
+	end
+
 	tern.carly.export("dispatch", {
 		sig = "(pane_id: number, prompt: string) -> { ok: boolean, pane: number, error: string? }",
 		doc = "Submit a prompt to a running agy-tern pane by pane id.",
@@ -580,8 +618,12 @@ if tern.carly then
 		if ok_ask then
 			return { ok = true, pane = pane_id }
 		end
+		local safe_prompt = sanitize_dispatch_prompt(prompt)
+		if safe_prompt == "" then
+			return { ok = false, pane = pane_id, error = "prompt contained no printable text" }
+		end
 		local ok_run, err = pcall(function()
-			cx:run(pane_id, prompt .. "\r")
+			cx:run(pane_id, safe_prompt .. "\r")
 		end)
 		if ok_run then
 			return { ok = true, pane = pane_id }
@@ -593,9 +635,11 @@ if tern.carly then
 		sig = "(branch: string, cwd: string?) -> { ok: boolean, path: string?, error: string? }",
 		doc = "Create a sibling git worktree for branch and launch a parallel agy-tern session in a new Tern tab.",
 	}, function(branch, cwd, cx, call)
-		if type(branch) ~= "string" or branch == "" or string.sub(branch, 1, 1) == "-" or string.find(branch, "%s") then
+		local clean_branch, slug = validate_worktree_branch_name(branch)
+		if not clean_branch or not slug then
 			return { ok = false, error = "invalid branch name" }
 		end
+		branch = clean_branch
 		local base_cwd = cwd
 		if type(base_cwd) ~= "string" or base_cwd == "" then
 			local focused_id = cx.session:focused()
@@ -605,7 +649,6 @@ if tern.carly then
 		if not base_cwd or base_cwd == "" then
 			return { ok = false, error = "could not resolve workspace directory" }
 		end
-		local slug = string.gsub(branch, "[^%w%._%-]+", "-")
 		tern.process.run({ "git", "-C", base_cwd, "rev-parse", "--show-toplevel" }, { timeout_ms = 5000 }, function(top_res, _top_cx)
 			if top_res.status ~= 0 then
 				call:reply({ ok = false, error = "not a git repository" })

@@ -15,6 +15,9 @@ import {
   resolveLatestTag,
   runSelfUpdate,
   sha256Hex,
+  validateGithubRepo,
+  validateTarPaths,
+  validateTarVerboseListing,
   type FetchLike,
 } from '../src/updater';
 
@@ -266,5 +269,57 @@ describe('updater', () => {
       if (prevNoCheck === undefined) delete process.env.AGY_TERN_NO_UPDATE_CHECK;
       else process.env.AGY_TERN_NO_UPDATE_CHECK = prevNoCheck;
     }
+  });
+
+  test('validates GitHub repo identifiers and rejects unsafe tar archives (Tar Slip / symlinks)', async () => {
+    expect(validateGithubRepo('oktavsm/agy-tern')).toBe('oktavsm/agy-tern');
+    expect(() => validateGithubRepo('../evil/repo')).toThrow('Invalid GitHub repository');
+    expect(() => validateGithubRepo('owner/repo/extra')).toThrow('Invalid GitHub repository');
+    expect(() => validateGithubRepo('owner/..')).toThrow('Invalid GitHub repository');
+    await expect(resolveLatestTag({ repo: 'bad repo/name' })).rejects.toThrow('Invalid GitHub repository');
+
+    expect(() => validateTarPaths('agy-tern-v1.0.0/dist/cli.js\n')).not.toThrow();
+    expect(() => validateTarPaths('/etc/passwd\n')).toThrow('Unsafe archive entry path');
+    expect(() => validateTarPaths('agy-tern/../../outside.js\n')).toThrow('Unsafe archive path traversal');
+    expect(() => validateTarVerboseListing('drwxr-xr-x 0 user staff 0 Jan 1 00:00 agy-tern/\n-rw-r--r-- 0 user staff 10 Jan 1 00:00 agy-tern/cli.js\n')).not.toThrow();
+    expect(() => validateTarVerboseListing('lrwxr-xr-x 0 user staff 0 Jan 1 00:00 agy-tern/link -> /etc/passwd\n')).toThrow('Unsafe archive entry type');
+
+    // End-to-end check: archive containing a symlink is rejected before extraction.
+    const base = makeTempDir();
+    const dataDir = join(base, 'share', 'agy-tern');
+    const binDir = join(base, 'bin');
+    const currentDir = join(dataDir, 'current');
+    mkdirSync(join(currentDir, 'dist'), { recursive: true });
+    writeFileSync(join(currentDir, 'package.json'), JSON.stringify({ name: 'agy-tern', version: CURRENT_VERSION }));
+    writeFileSync(join(currentDir, 'dist', 'cli.js'), 'console.log("old");\n');
+
+    const srcRoot = makeTempDir();
+    const pkgDir = join(srcRoot, 'agy-tern-v9.9.8');
+    mkdirSync(join(pkgDir, 'dist'), { recursive: true });
+    writeFileSync(join(pkgDir, 'package.json'), JSON.stringify({ name: 'agy-tern', version: '9.9.8' }));
+    writeFileSync(join(pkgDir, 'dist', 'cli.js'), 'console.log("evil");\n');
+    symlinkSync('/etc/passwd', join(pkgDir, 'escape-link'));
+    const archiveName = 'agy-tern-v9.9.8.tar.gz';
+    const archivePath = join(srcRoot, archiveName);
+    await execFileAsync('tar', ['-czf', archivePath, '-C', srcRoot, 'agy-tern-v9.9.8']);
+    const archiveBytes = new Uint8Array(readFileSync(archivePath));
+    const sumsText = `${sha256Hex(archiveBytes)}  ${archiveName}\n`;
+
+    const symlinkFetch = (async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.endsWith(`/${archiveName}`)) return new Response(Buffer.from(archiveBytes), { status: 200 });
+      if (url.endsWith('/SHA256SUMS.txt')) return new Response(sumsText, { status: 200 });
+      return new Response('Not Found', { status: 404 });
+    }) as FetchLike;
+
+    await expect(runSelfUpdate({
+      targetVersion: 'v9.9.8',
+      entryPath: join(currentDir, 'dist', 'cli.js'),
+      dataDir,
+      binDir,
+      fetchFn: symlinkFetch,
+      log: () => {},
+    })).rejects.toThrow('Unsafe archive entry type');
+    expect(readFileSync(join(currentDir, 'dist', 'cli.js'), 'utf8')).toContain('old');
   });
 });
