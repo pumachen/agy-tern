@@ -23,7 +23,7 @@ import pkg from '../package.json';
 
 const execFileAsync = promisify(execFile);
 
-export const DEFAULT_GITHUB_REPO = 'oktavsm/agy-tern';
+export const DEFAULT_GITHUB_REPO = 'pumachen/agy-tern';
 export const CURRENT_VERSION: string = pkg.version;
 
 const VALID_TAG_RE = /^v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;

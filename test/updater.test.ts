@@ -67,9 +67,9 @@ describe('updater', () => {
   });
 
   test('extracts release tags and parses sha256 checksum manifests', () => {
-    expect(extractTagFromReleaseUrl('https://github.com/oktavsm/agy-tern/releases/tag/v0.2.0')).toBe('v0.2.0');
-    expect(extractTagFromReleaseUrl('https://github.com/oktavsm/agy-tern/releases/tag/0.3.1?foo=bar')).toBe('v0.3.1');
-    expect(extractTagFromReleaseUrl('https://github.com/oktavsm/agy-tern/releases')).toBeUndefined();
+    expect(extractTagFromReleaseUrl('https://github.com/pumachen/agy-tern/releases/tag/v0.2.0')).toBe('v0.2.0');
+    expect(extractTagFromReleaseUrl('https://github.com/pumachen/agy-tern/releases/tag/0.3.1?foo=bar')).toBe('v0.3.1');
+    expect(extractTagFromReleaseUrl('https://github.com/pumachen/agy-tern/releases')).toBeUndefined();
 
     const manifest = [
       'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  other.tar.gz',
@@ -113,7 +113,7 @@ describe('updater', () => {
         ok: true,
         status: 200,
         statusText: 'OK',
-        url: 'https://github.com/oktavsm/agy-tern/releases/tag/v0.2.5',
+        url: 'https://github.com/pumachen/agy-tern/releases/tag/v0.2.5',
       } as Response;
     }) as FetchLike;
 
@@ -127,7 +127,7 @@ describe('updater', () => {
           ok: true,
           status: 200,
           statusText: 'OK',
-          url: 'https://github.com/oktavsm/agy-tern/releases',
+          url: 'https://github.com/pumachen/agy-tern/releases',
         } as Response;
       }
       return new Response(JSON.stringify({ tag_name: 'v0.3.0' }), { status: 200 });
@@ -153,7 +153,7 @@ describe('updater', () => {
           ok: true,
           status: 200,
           statusText: 'OK',
-          url: 'https://github.com/oktavsm/agy-tern/releases/tag/v9.9.9',
+          url: 'https://github.com/pumachen/agy-tern/releases/tag/v9.9.9',
         } as Response;
       }
       if (url.endsWith(`/${archiveName}`)) {
@@ -237,7 +237,7 @@ describe('updater', () => {
           ok: true,
           status: 200,
           statusText: 'OK',
-          url: 'https://github.com/oktavsm/agy-tern/releases/tag/v9.9.9',
+          url: 'https://github.com/pumachen/agy-tern/releases/tag/v9.9.9',
         } as Response;
       };
 
@@ -272,7 +272,7 @@ describe('updater', () => {
   });
 
   test('validates GitHub repo identifiers and rejects unsafe tar archives (Tar Slip / symlinks)', async () => {
-    expect(validateGithubRepo('oktavsm/agy-tern')).toBe('oktavsm/agy-tern');
+    expect(validateGithubRepo('pumachen/agy-tern')).toBe('pumachen/agy-tern');
     expect(() => validateGithubRepo('../evil/repo')).toThrow('Invalid GitHub repository');
     expect(() => validateGithubRepo('owner/repo/extra')).toThrow('Invalid GitHub repository');
     expect(() => validateGithubRepo('owner/..')).toThrow('Invalid GitHub repository');

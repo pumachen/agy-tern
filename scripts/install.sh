@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-REPO="${AGY_TERN_REPO:-oktavsm/agy-tern}"
+REPO="${AGY_TERN_REPO:-pumachen/agy-tern}"
 BIN_DIR="${XDG_BIN_HOME:-$HOME/.local/bin}"
 DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/agy-tern"
 TERN_CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/tern"
@@ -37,7 +37,7 @@ while [[ $# -gt 0 ]]; do
     -h|--help)
       cat <<EOF
 Usage:
-  curl -fsSL https://raw.githubusercontent.com/oktavsm/agy-tern/main/scripts/install.sh | bash
+  curl -fsSL https://raw.githubusercontent.com/pumachen/agy-tern/main/scripts/install.sh | bash
   ./scripts/install.sh [--force] [--uninstall] [--version TAG] [--no-doctor] [--no-clipboard-deps] [--no-tern-plugin] [--configure-tern]
 
 Installs agy-tern into ~/.local/bin/agy-tern:
@@ -48,7 +48,7 @@ Installs agy-tern into ~/.local/bin/agy-tern:
 
 Options:
   --version TAG        Install a specific release tag from GitHub Releases (e.g. v0.5.0)
-  --repo REPO          Override GitHub repository (default: oktavsm/agy-tern)
+  --repo REPO          Override GitHub repository (default: pumachen/agy-tern)
   --force              Replace an existing non-symlink file at ~/.local/bin/agy-tern
   --uninstall          Remove the ~/.local/bin/agy-tern symlink, standalone data directory, and Tern bridge plugin
   --no-doctor          Skip running \`agy-tern --doctor\` after installation
@@ -104,7 +104,7 @@ Error: Bun (>= 1.2.22) is required to run agy-tern.
 Install Bun first:
   curl -fsSL https://bun.sh/install | bash
 Or let this installer install Bun automatically:
-  AGY_TERN_INSTALL_BUN=1 curl -fsSL https://raw.githubusercontent.com/oktavsm/agy-tern/main/scripts/install.sh | bash
+  AGY_TERN_INSTALL_BUN=1 curl -fsSL https://raw.githubusercontent.com/pumachen/agy-tern/main/scripts/install.sh | bash
 EOF
     exit 1
   fi
