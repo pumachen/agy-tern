@@ -755,4 +755,22 @@ describe('panel renderers & transcript view helpers', () => {
     mcpReloadCtx.onReloadMcpSession = () => {};
     expect(JSON.stringify(renderActivePanel(mcpReloadCtx))).toContain('Reload MCP');
   });
+
+  test('picker onActivate resolves event.item directly for single-tap touch activation', () => {
+    const chosen: string[] = [];
+    const cmdCtx = baseContext({ kind: 'commands' });
+    cmdCtx.pickerSelected = '';
+    cmdCtx.commands = [
+      { name: 'model', local: 'model', description: 'Choose model' },
+      { name: 'usage', local: 'usage', description: 'Quota & usage' },
+      { name: 'settings', local: 'settings', description: 'Settings' },
+    ];
+    cmdCtx.onChooseCommand = cmd => { chosen.push(cmd.name); };
+    const cmdNode = renderActivePanel(cmdCtx) as unknown as {
+      handlers: { onActivate?: (ev: { item: string }) => void };
+    };
+    cmdNode.handlers.onActivate?.({ item: 'usage' });
+    cmdNode.handlers.onActivate?.({ item: 'settings' });
+    expect(chosen).toEqual(['usage', 'settings']);
+  });
 });

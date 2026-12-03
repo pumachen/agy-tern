@@ -736,8 +736,11 @@ function renderChangesPicker(ctx: PanelRenderContext): JSX.Element {
         disabled: !highlightedPath ? (true as const) : undefined },
     ]}
     onSelect={event => ctx.onSetPickerSelected(event.item)}
-    onActivate={() => {
-      if (highlightedPath) { ctx.onClosePanel(); ctx.onAttachFile(highlightedPath); }
+    onActivate={event => {
+      const targetPath = usingGit
+        ? (filteredGit.find(item => `git:${item.path}` === event.item)?.path ?? highlightedPath)
+        : (filteredEdits.find(item => item.id === event.item)?.path ?? highlightedPath);
+      if (targetPath) { ctx.onClosePanel(); ctx.onAttachFile(targetPath); }
     }}
     onAction={{
       close: ctx.onClosePanel,
@@ -855,7 +858,10 @@ function renderFindPicker(ctx: PanelRenderContext): JSX.Element {
         disabled: !highlighted ? (true as const) : undefined },
     ]}
     onSelect={event => ctx.onSetPickerSelected(event.item)}
-    onActivate={() => { if (highlighted) ctx.onInspectFindMatch(highlighted); }}
+    onActivate={event => {
+      const target = filtered.find(m => m.id === event.item) ?? highlighted;
+      if (target) ctx.onInspectFindMatch(target);
+    }}
     onAction={{
       close: ctx.onClosePanel,
       tab: event => {
@@ -919,8 +925,9 @@ function renderTurnsPicker(ctx: PanelRenderContext): JSX.Element {
       { id: 'jump', label: 'Jump to turn', primary: true, keys: ['enter'], disabled: !highlighted ? (true as const) : undefined },
     ]}
     onSelect={event => ctx.onSetPickerSelected(event.item)}
-    onActivate={() => {
-      if (highlighted) ctx.onJumpToTurn?.(highlighted.entryId, highlighted.turnNumber);
+    onActivate={event => {
+      const target = filtered.find(item => item.entryId === event.item) ?? highlighted;
+      if (target) ctx.onJumpToTurn?.(target.entryId, target.turnNumber);
     }}
     onAction={{
       close: ctx.onClosePanel,
@@ -997,8 +1004,9 @@ function renderQueuePicker(ctx: PanelRenderContext): JSX.Element {
       { id: 'edit', label: 'Edit in draft', primary: true, keys: ['enter'], disabled: highlightedIdx < 0 ? (true as const) : undefined },
     ]}
     onSelect={event => ctx.onSetPickerSelected(event.item)}
-    onActivate={() => {
-      if (highlightedIdx >= 0) ctx.onPullQueued?.(highlightedIdx);
+    onActivate={event => {
+      const target = filtered.find(({ item }) => item.id === event.item) ?? highlightedEntry;
+      if (target && target.idx >= 0) ctx.onPullQueued?.(target.idx);
     }}
     onAction={{
       close: ctx.onClosePanel,
@@ -1200,7 +1208,10 @@ function renderCommandsPicker(ctx: PanelRenderContext): JSX.Element {
         disabled: !highlighted ? (true as const) : undefined },
     ]}
     onSelect={event => ctx.onSetPickerSelected(event.item)}
-    onActivate={() => { if (highlighted) ctx.onChooseCommand(highlighted); }}
+    onActivate={event => {
+      const target = filtered.find(c => c.name === event.item) ?? highlighted;
+      if (target) ctx.onChooseCommand(target);
+    }}
     onAction={{
       close: ctx.onClosePanel,
       tab: event => {
@@ -1261,7 +1272,10 @@ function renderMcpPicker(ctx: PanelRenderContext): JSX.Element {
         disabled: !canToggle ? (true as const) : undefined },
     ]}
     onSelect={event => ctx.onSetPickerSelected(event.item)}
-    onActivate={() => { if (canToggle && highlighted) ctx.onToggleMcp(highlighted.name, targetEnabled); }}
+    onActivate={event => {
+      const target = filtered.find(s => s.name === event.item) ?? highlighted;
+      if (target && !ctx.extLoading) ctx.onToggleMcp(target.name, target.status !== 'enabled');
+    }}
     onAction={{
       close: ctx.onClosePanel,
       tab: event => {
@@ -1339,7 +1353,10 @@ function renderPluginsPicker(ctx: PanelRenderContext): JSX.Element {
         disabled: !canToggle ? (true as const) : undefined },
     ]}
     onSelect={event => ctx.onSetPickerSelected(event.item)}
-    onActivate={() => { if (canToggle && highlighted) ctx.onTogglePlugin(highlighted.name, targetEnabled); }}
+    onActivate={event => {
+      const target = filtered.find(p => p.name === event.item) ?? highlighted;
+      if (target && !ctx.extLoading) ctx.onTogglePlugin(target.name, !target.enabled);
+    }}
     onAction={{
       close: ctx.onClosePanel,
       tab: event => {
@@ -1478,7 +1495,10 @@ function renderTemplatesPicker(ctx: PanelRenderContext): JSX.Element {
         disabled: !highlighted ? (true as const) : undefined },
     ]}
     onSelect={event => ctx.onSetPickerSelected(event.item)}
-    onActivate={() => { if (highlighted) insertTemplate(highlighted); }}
+    onActivate={event => {
+      const target = filtered.find(tpl => tpl.name === event.item) ?? highlighted;
+      if (target) insertTemplate(target);
+    }}
     onAction={{
       close: ctx.onClosePanel,
       save: () => ctx.onOpenPanel({ kind: 'template-save' }),
@@ -1686,7 +1706,10 @@ function renderTasksPicker(ctx: PanelRenderContext): JSX.Element {
       { id: 'inspect', label: 'Live output', primary: true, keys: ['enter'], disabled: !highlighted ? (true as const) : undefined },
     ]}
     onSelect={event => ctx.onSetPickerSelected(event.item)}
-    onActivate={() => openLiveOutput(highlighted)}
+    onActivate={event => {
+      const target = combinedRows.find(row => row.id === event.item) ?? highlighted;
+      openLiveOutput(target);
+    }}
     onAction={{
       close: ctx.onClosePanel,
       tab: event => {
