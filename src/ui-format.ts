@@ -1470,6 +1470,7 @@ export interface ResponsiveLayout {
   dirListMaxLines: number;
   showKeyLegend: boolean;
   compactEmpty: boolean;
+  isNarrow: boolean;
 }
 
 export interface ResponsiveLayoutInput {
@@ -1491,12 +1492,13 @@ export function computeResponsiveLayout(
 ): ResponsiveLayout {
   const safeCols = Math.max(30, Math.round(cols));
   const safeRows = Math.max(12, Math.round(rows));
+  const isNarrow = safeCols < 72;
   const compactWidth = safeCols < 84;
   const compactHeight = safeRows < 26;
   const panelSize: 'lg' | 'full' = compactWidth || compactHeight ? 'full' : 'lg';
   const inspectSize: 'lg' | 'full' = safeCols >= 104 || compactWidth || compactHeight ? 'full' : 'lg';
   const proseMaxW = `${Math.max(34, Math.min(116, safeCols - 12))}ch` as const;
-  const showKeyLegend = (opts.userShowKeyLegend && safeRows >= 18) || opts.hasPermission;
+  const showKeyLegend = (opts.userShowKeyLegend && safeRows >= 18 && !isNarrow) || opts.hasPermission;
   const composerMaxLines = Math.min(opts.userComposerLines, Math.max(2, Math.floor(safeRows * 0.25)));
   const dockPopupMaxLines = safeRows < 20 ? 3 : safeRows < 28 ? 4 : safeRows < 38 ? 6 : 8;
   const modalListMaxLines = Math.max(4, Math.min(12, Math.floor(safeRows * 0.45)));
@@ -1531,5 +1533,6 @@ export function computeResponsiveLayout(
     dirListMaxLines,
     showKeyLegend,
     compactEmpty,
+    isNarrow,
   };
 }

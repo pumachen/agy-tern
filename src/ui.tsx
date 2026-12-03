@@ -4227,10 +4227,10 @@ export async function runNativeChat(options: AgentOptions, launch?: ChatLaunchSt
             onManage={() => openPanel({ kind: 'queue' })}
           />}
           <col key="composer" role="omp.editor" {...({ composerPart: 'composer', foldUnfocused: false } as Record<string, unknown>)} tone={busy ? 'pending' : undefined} gap="xs">
-            {rowsNow >= 16 && <row key="ctx" role="agy.composer.context" justify="between" align="center" gap="sm">
+            {rowsNow >= 16 && <row key="ctx" role="agy.composer.context" justify="between" align="center" gap="xs">
               <button size="sm" variant="quiet" icon="folder"
                 disabled={(!!permission || authBusy) && 'Finish current prompt'}
-                title={`Working directory: ${options.cwd}${options.additionalDirectories?.length ? ` (+${options.additionalDirectories.length} --add-dir)` : ''}`}
+                title={`Working directory: ${options.cwd}${gitBranch ? ` (${gitBranch})` : ''}${options.additionalDirectories?.length ? ` (+${options.additionalDirectories.length} --add-dir)` : ''}`}
                 hovercard={cachedHoverKv(
                   'composer-cwd',
                   `${options.cwd}|${gitBranch ?? ''}|${options.additionalDirectories?.join(',') ?? ''}`,
@@ -4242,9 +4242,13 @@ export async function runNativeChat(options: AgentOptions, launch?: ChatLaunchSt
                   ],
                 )}
                 onClick={() => openPanel({ kind: 'changes' })}>
-                {gitBranch
-                  ? `${formatCompactWorkspacePath(options.cwd, colsNow < 84 ? 22 : 34)} (${gitBranch})`
-                  : formatCompactWorkspacePath(options.cwd, colsNow < 84 ? 26 : 38)}
+                {(() => {
+                  const compactCwd = formatCompactWorkspacePath(options.cwd, colsNow < 64 ? 16 : colsNow < 84 ? 18 : 34);
+                  if (!gitBranch || colsNow < 64) return compactCwd;
+                  const maxBranch = colsNow < 84 ? 14 : 28;
+                  const shortBranch = gitBranch.length > maxBranch ? `${gitBranch.slice(0, maxBranch - 3)}...` : gitBranch;
+                  return `${compactCwd} (${shortBranch})`;
+                })()}
               </button>
               <button size="sm" variant="quiet" icon="history"
                 disabled={(!!permission || authBusy) && 'Finish current prompt'}
@@ -4262,9 +4266,9 @@ export async function runNativeChat(options: AgentOptions, launch?: ChatLaunchSt
                 {sid
                   ? (() => {
                     const label = sessionTitle(sid);
-                    const maxLen = colsNow < 84 ? 18 : 28;
+                    const maxLen = colsNow < 64 ? 12 : colsNow < 84 ? 14 : 28;
                     const short = label.length > maxLen ? `${label.slice(0, maxLen - 3)}...` : label;
-                    return `${short} · ${sid.slice(0, 8)}`;
+                    return colsNow < 64 ? short : `${short} · ${sid.slice(0, colsNow < 84 ? 6 : 8)}`;
                   })()
                   : phase}
               </button>
@@ -4381,8 +4385,8 @@ export async function runNativeChat(options: AgentOptions, launch?: ChatLaunchSt
                 onSend={handleExternalSend}
                 onAction={{ send, stop }} />
             </row>
-            <row key="composer-bar" role="omp.composer.bar" {...({ composerPart: 'bar' } as Record<string, unknown>)} justify="between" align="center" gap="sm">
-              <row gap="xs" align="center">
+            <row key="composer-bar" role="omp.composer.bar" {...({ composerPart: 'bar' } as Record<string, unknown>)} justify="between" align="center" gap="xs" wrap>
+              <row gap="xs" align="center" wrap>
                 {showComposerBar && currentModel && <button size="sm" variant="quiet" icon="model"
                   disabled={(!agent || disconnected || !!permission) && 'Wait until connected'}
                   title="Change model (/model)"
@@ -4405,11 +4409,11 @@ export async function runNativeChat(options: AgentOptions, launch?: ChatLaunchSt
                   {configLabel(currentMode)}
                 </button>}
               </row>
-              <row gap="sm" align="center">
+              <row gap="xs" align="center" wrap>
                 {showComposerBar && contextUsage && <meter key="context" style="bar" size="sm"
                   value={contextUsage.percent / 100}
                   thresholds={{ warn: 0.75, bad: 0.9 }}
-                  label={contextUsage.summary}
+                  label={colsNow < 84 ? `${contextUsage.percent}%` : contextUsage.summary}
                   title={`Session context: ${metadata.usage?.used.toLocaleString()} / ${metadata.usage?.size.toLocaleString()} tokens (click for /usage)`}
                   hovercard={cachedHoverKv(
                     'bar-context',
@@ -4432,7 +4436,7 @@ export async function runNativeChat(options: AgentOptions, launch?: ChatLaunchSt
                     Compact
                   </button>
                 )}
-                {showComposerBar && <button key="usage" size="sm" variant="quiet" icon={contextUsage ? undefined : 'context'}
+                {showComposerBar && (!contextUsage || colsNow >= 96 || (metadata.usage?.cost && metadata.usage.cost.amount > 0)) && <button key="usage" role="agy.composer.usage" size="sm" variant="quiet" icon={contextUsage ? undefined : 'context'}
                   disabled={(!!permission || authBusy) && 'Finish current prompt'}
                   title="Check quota & usage (/usage)"
                   hovercard={cachedHoverKv(

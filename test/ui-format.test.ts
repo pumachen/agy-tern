@@ -346,7 +346,22 @@ describe('ui formatting helpers', () => {
     expect(wide.panelSize).toBe('lg');
     expect(wide.proseMaxW).toBe('116ch');
     expect(wide.showKeyLegend).toBe(true);
+    expect(wide.isNarrow).toBe(false);
     expect(wide.scrollMaxH).toBe('43lines');
+
+    const mobilePortrait = computeResponsiveLayout(52, 38, {
+      userComposerLines: 6,
+      userShowKeyLegend: true,
+      hasPermission: false,
+      hasSuggestionsOrAt: false,
+      queuedCount: 0,
+      hasAttachments: false,
+      hasImageAttachments: false,
+      hasHud: false,
+    });
+    expect(mobilePortrait.panelSize).toBe('full');
+    expect(mobilePortrait.isNarrow).toBe(true);
+    expect(mobilePortrait.showKeyLegend).toBe(false);
 
     const smallSplit = computeResponsiveLayout(58, 16, {
       userComposerLines: 10,
@@ -363,6 +378,7 @@ describe('ui formatting helpers', () => {
     expect(smallSplit.composerMaxLines).toBe(4);
     expect(smallSplit.dockPopupMaxLines).toBe(3);
     expect(smallSplit.showKeyLegend).toBe(false);
+    expect(smallSplit.isNarrow).toBe(true);
     expect(smallSplit.compactEmpty).toBe(true);
     expect(smallSplit.scrollMaxH).toBe('4lines');
 
