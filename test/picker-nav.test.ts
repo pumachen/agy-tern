@@ -91,4 +91,39 @@ describe('picker navigation and filters', () => {
       previews,
     }).map(r => r.sessionId)).toEqual(['s4']);
   });
+
+  test('matches workspace sessions across symlinks and Unicode NFC/NFD paths', () => {
+    const { mkdtempSync, realpathSync, rmSync, symlinkSync } = require('node:fs') as typeof import('node:fs');
+    const { tmpdir } = require('node:os') as typeof import('node:os');
+    const { join } = require('node:path') as typeof import('node:path');
+    const root = mkdtempSync(join(tmpdir(), 'agy-tern-symlink-'));
+    try {
+      const targetDir = join(root, 'real-project');
+      const linkDir = join(root, 'link-project');
+      require('node:fs').mkdirSync(targetDir);
+      symlinkSync(targetDir, linkDir);
+      const canonicalTarget = realpathSync(targetDir);
+      const rows = [
+        { sessionId: 'active', cwd: linkDir, title: 'Current' },
+        { sessionId: 'older', cwd: canonicalTarget, title: 'Earlier via realpath' },
+        { sessionId: 'other', cwd: '/unrelated-workspace', title: 'Other' },
+      ];
+      const matched = filterSessionRows(rows, new Map(), 'active', id => id, 'workspace', '', {
+        currentCwd: linkDir,
+      });
+      expect(matched.map(r => r.sessionId)).toEqual(['active', 'older']);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+
+    const nfcPath = '/workspace/caf\u00e9';
+    const nfdPath = '/workspace/cafe\u0301';
+    const unicodeRows = [
+      { sessionId: 'u1', cwd: nfcPath, title: 'NFC' },
+      { sessionId: 'u2', cwd: nfdPath, title: 'NFD' },
+    ];
+    expect(filterSessionRows(unicodeRows, new Map(), 'u1', id => id, 'workspace', '', {
+      currentCwd: nfcPath,
+    }).map(r => r.sessionId)).toEqual(['u1', 'u2']);
+  });
 });

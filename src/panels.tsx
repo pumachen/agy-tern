@@ -73,6 +73,7 @@ import {
   filterSessionRows,
   filterTemplatesList,
   groupSelectConfigOptions,
+  normalizeWorkspacePath,
   sessionRowMatchesQuery,
 } from './picker-nav';
 import {
@@ -513,13 +514,14 @@ function renderSessionsPicker(ctx: PanelRenderContext): JSX.Element {
     queueMicrotask(() => ctx.onRequestSessionPreview(idToLoad));
   }
   const needle = ctx.panelDraft.text.trim();
-  const normalizedCwd = resolve(ctx.options.cwd);
+  const normalizedCwd = normalizeWorkspacePath(ctx.options.cwd);
+  const workspaceCount = filterSessionRows(workspaceRows, ctx.localNames, ctx.activeSessionId, ctx.sessionTitle, 'workspace', '', { currentCwd: ctx.options.cwd }).length;
   const items: PickerItem[] = filtered.map(row => {
     const matchInfo = needle
       ? sessionRowMatchesQuery(row, ctx.localNames, ctx.sessionTitle, needle, filterOpts)
       : { matched: true, chatOnlyMatch: false };
     const rowCwd = typeof row.cwd === 'string' && row.cwd ? row.cwd : undefined;
-    const isOtherWorkspace = Boolean(rowCwd && resolve(rowCwd) !== normalizedCwd);
+    const isOtherWorkspace = Boolean(rowCwd && normalizeWorkspacePath(rowCwd) !== normalizedCwd);
     const folderLabel = rowCwd ? (basename(rowCwd) || rowCwd) : 'Unknown folder';
     const badges = [
       ...(row.sessionId === ctx.activeSessionId ? [{ text: 'Current', tone: 'success' as const }] : []),
@@ -545,7 +547,7 @@ function renderSessionsPicker(ctx: PanelRenderContext): JSX.Element {
     ? `Indexing chat messages (${ctx.sessionIndexing.done}/${ctx.sessionIndexing.total})...`
     : undefined;
   const pv = highlightedPreview;
-  const highlightedWorkspaceDiffers = Boolean(highlighted?.cwd && resolve(highlighted.cwd) !== normalizedCwd);
+  const highlightedWorkspaceDiffers = Boolean(highlighted?.cwd && normalizeWorkspacePath(highlighted.cwd) !== normalizedCwd);
   return <picker key="picker" size={ctx.rLayout.panelSize} title="Conversations" icon="history"
     subtitle={isAllTab
       ? `All workspaces (reported by agy)`
@@ -553,7 +555,7 @@ function renderSessionsPicker(ctx: PanelRenderContext): JSX.Element {
     placeholder="Search title, folder, ID, or chat..."
     query={ctx.panelDraft.text} cursor={ctx.panelDraft.cursor} onEdit={ctx.onEditPanelDraft}
     tabs={[
-      { id: 'workspace', label: 'This folder', count: workspaceRows.length },
+      { id: 'workspace', label: 'This folder', count: workspaceCount },
       { id: 'all', label: 'All workspaces', count: allRows.length },
       { id: 'named', label: 'Local named', count: namedRows.length },
     ]}

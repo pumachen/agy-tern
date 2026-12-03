@@ -621,7 +621,7 @@ export async function connectAgent(options: AgentOptions, events: AgentEvents): 
           if (typeof session.cwd !== 'string' || session.cwd.includes('\0') || !isAbsolute(session.cwd)) {
             return false;
           }
-          return allWorkspaces || canonicalPath(session.cwd) === cwd;
+          return allWorkspaces || canonicalPath(session.cwd).normalize('NFC') === cwd.normalize('NFC');
         }),
       };
     } catch (cause) {
