@@ -2307,10 +2307,13 @@ function renderContextOverlay(ctx: PanelRenderContext): JSX.Element {
           <kv items={[...ctx.draftBudget.entries]
             .sort((a, b) => b.estimatedTokens - a.estimatedTokens)
             .slice(0, 12)
-            .map(entry => ({
-              k: `${entry.kind}: ${entry.path}`,
-              v: `~${formatCompactTokens(entry.estimatedTokens)} tokens${entry.capped ? ' (capped)' : ''}`,
-            }))} />
+            .map(entry => {
+              const shortPath = entry.path.length > 36 ? `...${entry.path.slice(-33)}` : entry.path;
+              return {
+                k: `${entry.kind}: ${shortPath}`,
+                v: `~${formatCompactTokens(entry.estimatedTokens)} tokens${entry.capped ? ' (capped)' : ''}`,
+              };
+            })} />
         </section>}
         {ctx.pinnedFiles && ctx.pinnedFiles.length > 0 && <section head={`Sticky Pinned Files (${ctx.pinnedFiles.length})`}>
           <col gap="xs">
