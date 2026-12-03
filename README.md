@@ -26,7 +26,7 @@ Native [Tern](https://docs.stencil.so/tern/protocol/index.md) terminal frontend 
 Install the latest verified GitHub Release directly into `~/.local/share/agy-tern` and link `~/.local/bin/agy-tern` in one command:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/oktavsm/agy-tern/main/scripts/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/pumachen/agy-tern/main/scripts/install.sh | bash
 ```
 
 Prerequisites:
