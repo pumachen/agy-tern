@@ -2,6 +2,20 @@
 
 All notable changes to `agy-tern` are documented in this file.
 
+## [3.1.4] - 2026-12-07
+
+### Added & Merged
+- Merged upstream `oktavsm/agy-tern` through `v3.1.3` (`v2.1.0` through `v3.1.3`), while preserving `pumachen/agy-tern` fork installer/updater bindings, new-session `Auto` default mode (`defaultMode` setting), and Unicode NFC workspace path matching.
+
+### Security
+- Hardened Windows `.cmd`/`.bat` argument quoting (`quoteWindowsCmdArg`) and batch executable path validation in [src/platform.ts](src/platform.ts) to prevent `cmd.exe` quote/percent injection.
+- Added strict session brain containment (`resolveSafeSessionBrainDir`, `resolveSafeArtifactPath`) and secret-file filtering (`isBlockedSecretFilename`, covering `.env`, `.env.*`, tokens, keys, credentials) for `/artifact` and external file inspection in [src/agy-settings.ts](src/agy-settings.ts) and [src/ui.tsx](src/ui.tsx).
+- Updated `/btw` (`runBtwQuestion` in [src/ui.tsx](src/ui.tsx)) to pass `--print <question>`, `--sandbox`, `--print-timeout 90s` via `buildSpawnSpec`, avoiding CLI flag injection and capping output buffers at 512 KB.
+- Escaped `%` as `%%` and rejected control/newline characters in Windows `.cmd` launcher shims in [src/updater.ts](src/updater.ts) and [scripts/install.ps1](scripts/install.ps1).
+
+### Fixed
+- Aligned `searchWorkspaceCode` ripgrep invocation in [src/agy-settings.ts](src/agy-settings.ts) to `--ignore-case` so workspace and `--add-dir` code search matches the JS fallback consistently.
+
 ## [3.1.3] - 2026-12-07
 
 ### Added

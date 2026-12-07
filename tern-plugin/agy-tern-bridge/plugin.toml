@@ -1,7 +1,7 @@
 schema = 1
 id = "agy-tern-bridge"
 name = "agy-tern Bridge"
-version = "3.1.3"
+version = "3.1.4"
 description = "Tern companion plugin for agy-tern: persistent Mission Control block, agy CLI lenses, Carly orchestrator exports, agy-deck widget, and shortcut bridges"
 window = "window.luau"
 host = "host.luau"
