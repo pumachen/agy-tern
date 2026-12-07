@@ -79,6 +79,7 @@ import {
   mergePinnedAndAttachedFiles,
 } from './turn-telemetry';
 import {
+  DEFAULT_MODE_ID,
   DEFAULT_MODEL_ID,
   DEFAULT_PREFS,
   DEFAULT_THINKING_ID,
@@ -2145,15 +2146,16 @@ export async function runNativeChat(options: AgentOptions, launch?: ChatLaunchSt
     const requestedThinking = options.initialConfig?.thinking;
     const requestedMode = options.initialConfig?.mode;
     const preferredModel = requestedModel ?? (applyDefaults ? (userPrefs.rememberModel && userPrefs.lastModel ? userPrefs.lastModel : DEFAULT_MODEL_ID) : undefined);
+    const preferredMode = requestedMode ?? (applyDefaults ? (userPrefs.defaultMode || DEFAULT_MODE_ID) : undefined);
     const preferredThinking = requestedThinking ?? (applyDefaults ? (userPrefs.rememberModel && userPrefs.lastThinking ? userPrefs.lastThinking : DEFAULT_THINKING_ID) : undefined);
 
     const requests: Array<{ opt: SessionConfigOption | undefined; wanted: string; label: string; explicit: boolean }> = [
       ...(preferredModel ? [{ opt: modelOption(connected.metadata.configOptions), wanted: preferredModel, label: 'model', explicit: !!requestedModel }] : []),
-      ...(requestedMode ? [{
+      ...(preferredMode ? [{
         opt: connected.metadata.configOptions.find(o => o.category === 'mode' || o.id === 'mode'),
-        wanted: requestedMode,
+        wanted: preferredMode,
         label: 'mode',
-        explicit: true,
+        explicit: !!requestedMode,
       }] : []),
       ...(preferredThinking ? [{ opt: thinkingOption(connected.metadata.configOptions), wanted: preferredThinking, label: 'thinking level', explicit: !!requestedThinking }] : []),
     ];
