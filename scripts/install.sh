@@ -14,12 +14,20 @@ SKIP_DOCTOR=0
 SKIP_CLIPBOARD_DEPS="${AGY_TERN_SKIP_CLIPBOARD_DEPS:-0}"
 SKIP_TERN_PLUGIN="${AGY_TERN_SKIP_TERN_PLUGIN:-0}"
 CONFIGURE_TERN=0
+MIN_BUN_VERSION="1.2.22"
+AUTO_INSTALL_BUN="${AGY_TERN_AUTO_INSTALL_BUN:-1}"
+if [[ "${AGY_TERN_INSTALL_BUN:-}" == "0" ]]; then
+  AUTO_INSTALL_BUN=0
+elif [[ "${AGY_TERN_INSTALL_BUN:-}" == "1" ]]; then
+  AUTO_INSTALL_BUN=1
+fi
 TAG_OVERRIDE=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --force) FORCE=1; shift ;;
     --uninstall) UNINSTALL=1; shift ;;
+    --no-auto-bun) AUTO_INSTALL_BUN=0; shift ;;
     --no-doctor) SKIP_DOCTOR=1; shift ;;
     --no-clipboard-deps) SKIP_CLIPBOARD_DEPS=1; shift ;;
     --no-tern-plugin) SKIP_TERN_PLUGIN=1; shift ;;
@@ -38,19 +46,21 @@ while [[ $# -gt 0 ]]; do
       cat <<EOF
 Usage:
   curl -fsSL https://raw.githubusercontent.com/pumachen/agy-tern/main/scripts/install.sh | bash
-  ./scripts/install.sh [--force] [--uninstall] [--version TAG] [--no-doctor] [--no-clipboard-deps] [--no-tern-plugin] [--configure-tern]
+  ./scripts/install.sh [--force] [--uninstall] [--version TAG] [--no-auto-bun] [--no-doctor] [--no-clipboard-deps] [--no-tern-plugin] [--configure-tern]
 
 Installs agy-tern into ~/.local/bin/agy-tern:
+  - Auto-detects OS/architecture and automatically installs or upgrades Bun (>= 1.2.22) if missing unless --no-auto-bun is passed.
   - When run remotely (via curl), downloads the latest verified release archive from GitHub Releases into ~/.local/share/agy-tern/current (no git clone required).
   - When run inside a local git clone, installs dependencies and builds dist/cli.js from source.
   - On Linux, automatically ensures wl-clipboard (Wayland) or xclip (X11) is available for clipboard image paste unless --no-clipboard-deps is passed.
   - When Tern is detected, installs the optional agy-tern-bridge plugin into ~/.config/tern/plugins/agy-tern-bridge unless --no-tern-plugin is passed.
 
 Options:
-  --version TAG        Install a specific release tag from GitHub Releases (e.g. v0.5.0)
+  --version TAG        Install a specific release tag from GitHub Releases (e.g. v3.1.3)
   --repo REPO          Override GitHub repository (default: pumachen/agy-tern)
   --force              Replace an existing non-symlink file at ~/.local/bin/agy-tern
   --uninstall          Remove the ~/.local/bin/agy-tern symlink, standalone data directory, and Tern bridge plugin
+  --no-auto-bun        Do not automatically install or upgrade Bun if missing or older than 1.2.22
   --no-doctor          Skip running \`agy-tern --doctor\` after installation
   --no-clipboard-deps  Skip installing wl-clipboard / xclip on Linux
   --no-tern-plugin     Skip installing the optional Tern bridge plugin
@@ -92,28 +102,55 @@ if [[ "$UNINSTALL" -eq 1 ]]; then
   exit 0
 fi
 
-if ! command -v bun >/dev/null 2>&1; then
-  if [[ "${AGY_TERN_INSTALL_BUN:-0}" == "1" ]]; then
-    printf 'Bun not found; installing Bun...\n'
-    curl -fsSL https://bun.sh/install | bash
-    export BUN_INSTALL="${BUN_INSTALL:-$HOME/.bun}"
-    export PATH="$BUN_INSTALL/bin:$PATH"
-  else
-    cat >&2 <<'EOF'
-Error: Bun (>= 1.2.22) is required to run agy-tern.
-Install Bun first:
-  curl -fsSL https://bun.sh/install | bash
-Or let this installer install Bun automatically:
-  AGY_TERN_INSTALL_BUN=1 curl -fsSL https://raw.githubusercontent.com/pumachen/agy-tern/main/scripts/install.sh | bash
+detect_platform() {
+  local os_name arch_name summary
+  os_name="$(uname -s 2>/dev/null || echo unknown)"
+  arch_name="$(uname -m 2>/dev/null || echo unknown)"
+  case "$os_name" in
+    MINGW*|MSYS*|CYGWIN*)
+      cat >&2 <<'EOF'
+Detected Windows shell environment. Native Windows does not require WSL; run the PowerShell installer instead:
+  irm https://raw.githubusercontent.com/pumachen/agy-tern/main/scripts/install.ps1 | iex
 EOF
-    exit 1
-  fi
-fi
+      exit 1
+      ;;
+    Darwin)
+      summary="macOS ($arch_name)"
+      ;;
+    Linux)
+      if [[ -n "${WSL_DISTRO_NAME:-}" ]]; then
+        summary="Linux ($arch_name, WSL: $WSL_DISTRO_NAME)"
+      elif [[ -n "${WAYLAND_DISPLAY:-}" || "${XDG_SESSION_TYPE:-}" == "wayland" ]]; then
+        summary="Linux ($arch_name, Wayland)"
+      else
+        summary="Linux ($arch_name, X11/headless)"
+      fi
+      ;;
+    *)
+      summary="$os_name ($arch_name)"
+      ;;
+  esac
+  printf 'Detected platform: %s\n' "$summary"
+}
 
-if ! command -v bun >/dev/null 2>&1; then
-  printf 'Error: bun is still not on PATH after installation.\n' >&2
-  exit 1
-fi
+version_gte() {
+  local actual="$1"
+  local required="$2"
+  awk -v a="$actual" -v r="$required" 'BEGIN {
+    sub(/^v/, "", a); sub(/-.*$/, "", a);
+    sub(/^v/, "", r); sub(/-.*$/, "", r);
+    na = split(a, ap, ".");
+    nr = split(r, rp, ".");
+    n = (na > nr ? na : nr);
+    for (i = 1; i <= n; i++) {
+      ai = (i <= na && ap[i] ~ /^[0-9]+$/) ? ap[i] + 0 : 0;
+      ri = (i <= nr && rp[i] ~ /^[0-9]+$/) ? rp[i] + 0 : 0;
+      if (ai > ri) exit 0;
+      if (ai < ri) exit 1;
+    }
+    exit 0;
+  }'
+}
 
 run_privileged() {
   if [[ "${EUID:-$(id -u)}" -eq 0 ]]; then
@@ -137,6 +174,107 @@ run_privileged() {
   fi
   return 126
 }
+
+ensure_linux_unzip() {
+  if [[ "$(uname -s 2>/dev/null || echo unknown)" != "Linux" ]]; then
+    return 0
+  fi
+  if command -v unzip >/dev/null 2>&1; then
+    return 0
+  fi
+  local -a cmd=()
+  local pre_apt=0
+  if command -v dnf >/dev/null 2>&1; then
+    cmd=(dnf install -y unzip)
+  elif command -v apt-get >/dev/null 2>&1; then
+    pre_apt=1
+    cmd=(apt-get install -y unzip)
+  elif command -v pacman >/dev/null 2>&1; then
+    cmd=(pacman -Sy --noconfirm --needed unzip)
+  elif command -v zypper >/dev/null 2>&1; then
+    cmd=(zypper --non-interactive install unzip)
+  elif command -v apk >/dev/null 2>&1; then
+    cmd=(apk add --no-cache unzip)
+  elif command -v xbps-install >/dev/null 2>&1; then
+    cmd=(xbps-install -Sy unzip)
+  else
+    printf 'Note: unzip is not installed and may be required by bun.sh/install.\n' >&2
+    return 0
+  fi
+  printf 'Installing unzip required for Bun setup (%s)...\n' "${cmd[0]}"
+  if [[ "$pre_apt" -eq 1 ]]; then
+    run_privileged apt-get update -qq || {
+      printf 'Note: could not install unzip automatically; please install unzip if Bun setup fails.\n' >&2
+      return 0
+    }
+  fi
+  run_privileged "${cmd[@]}" || printf 'Note: could not install unzip automatically; please install unzip if Bun setup fails.\n' >&2
+  return 0
+}
+
+ensure_bun() {
+  local default_bun_bin="${BUN_INSTALL:-$HOME/.bun}/bin"
+  if ! command -v bun >/dev/null 2>&1 && [[ -x "$default_bun_bin/bun" ]]; then
+    export BUN_INSTALL="${BUN_INSTALL:-$HOME/.bun}"
+    export PATH="$default_bun_bin:$PATH"
+  fi
+
+  local current_ver=""
+  local needs_install=0
+  if command -v bun >/dev/null 2>&1; then
+    current_ver="$(bun --version 2>/dev/null | head -n 1 | tr -d '\r' || true)"
+    if [[ -z "$current_ver" ]] || ! version_gte "$current_ver" "$MIN_BUN_VERSION"; then
+      needs_install=1
+    fi
+  else
+    needs_install=1
+  fi
+
+  if [[ "$needs_install" -eq 1 ]]; then
+    if [[ "$AUTO_INSTALL_BUN" == "1" ]]; then
+      if ! command -v curl >/dev/null 2>&1; then
+        printf 'Error: curl is required to install Bun automatically.\n' >&2
+        exit 1
+      fi
+      ensure_linux_unzip
+      if [[ -n "$current_ver" ]]; then
+        printf 'Bun %s is older than %s; upgrading Bun automatically...\n' "$current_ver" "$MIN_BUN_VERSION"
+      else
+        printf 'Bun (>= %s) not found; installing Bun automatically...\n' "$MIN_BUN_VERSION"
+      fi
+      curl -fsSL https://bun.sh/install | bash
+      export BUN_INSTALL="${BUN_INSTALL:-$HOME/.bun}"
+      export PATH="$BUN_INSTALL/bin:$PATH"
+    else
+      if [[ -n "$current_ver" ]]; then
+        printf 'Error: Bun %s is older than required %s.\n' "$current_ver" "$MIN_BUN_VERSION" >&2
+      else
+        printf 'Error: Bun (>= %s) is required to run agy-tern.\n' "$MIN_BUN_VERSION" >&2
+      fi
+      cat >&2 <<'EOF'
+Install or upgrade Bun first:
+  curl -fsSL https://bun.sh/install | bash
+Or re-run without --no-auto-bun so the installer configures Bun automatically:
+  curl -fsSL https://raw.githubusercontent.com/pumachen/agy-tern/main/scripts/install.sh | bash
+EOF
+      exit 1
+    fi
+  fi
+
+  if ! command -v bun >/dev/null 2>&1; then
+    printf 'Error: bun is still not on PATH after installation.\n' >&2
+    exit 1
+  fi
+  current_ver="$(bun --version 2>/dev/null | head -n 1 | tr -d '\r' || true)"
+  if [[ -z "$current_ver" ]] || ! version_gte "$current_ver" "$MIN_BUN_VERSION"; then
+    printf 'Error: Bun %s is still below required %s.\n' "${current_ver:-unknown}" "$MIN_BUN_VERSION" >&2
+    exit 1
+  fi
+  printf 'Using Bun %s\n' "$current_ver"
+}
+
+detect_platform
+ensure_bun
 
 ensure_linux_clipboard_deps() {
   if [[ "$SKIP_CLIPBOARD_DEPS" == "1" ]]; then

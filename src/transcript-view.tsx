@@ -2,9 +2,9 @@
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { basename, isAbsolute, resolve } from 'node:path';
-import type { DiffHunk, JSX, NodeJson, Tone } from '@stencil-hq/tern';
+import type { ChecklistStatus, DiffHunk, JSX, NodeJson, Tone } from '@stencil-hq/tern';
 import type { ToolCallUpdate } from '@agentclientprotocol/sdk';
-import { contentText, type ToolStep, type TranscriptEntry } from './model';
+import { contentText, extractAutoReviewMeta, summarizePlanProgress, type ExtendedPlanStatus, type ToolStep, type TranscriptEntry } from './model';
 import type { DirectoryPreview } from './files';
 import type { PluginEntry } from './extensions';
 import type { DiffMode, UserPrefs } from './prefs';
@@ -63,14 +63,27 @@ export function cachedPathExists(targetPath: string): boolean {
 
 const CLIPBOARD_TIMEOUT_MS = 2_000;
 
+const WINDOWS_CLIPBOARD_WRITE_SCRIPT = [
+  '$ms = [System.IO.MemoryStream]::new();',
+  '[Console]::OpenStandardInput().CopyTo($ms);',
+  '$v = [System.Text.Encoding]::UTF8.GetString($ms.ToArray());',
+  'if ($v.Length -gt 0) { Set-Clipboard -Value $v } else { $null | clip.exe }',
+].join(' ');
+
 export async function copyToClipboard(text: string): Promise<boolean> {
   const candidates: ReadonlyArray<readonly [string, string[]]> = process.platform === 'darwin'
     ? [['pbcopy', []]]
-    : [
-      ['wl-copy', []],
-      ['xclip', ['-selection', 'clipboard']],
-      ['xsel', ['--clipboard', '--input']],
-    ];
+    : process.platform === 'win32'
+      ? [
+        ['pwsh.exe', ['-NoProfile', '-NonInteractive', '-Command', WINDOWS_CLIPBOARD_WRITE_SCRIPT]],
+        ['powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', WINDOWS_CLIPBOARD_WRITE_SCRIPT]],
+        ['clip.exe', []],
+      ]
+      : [
+        ['wl-copy', []],
+        ['xclip', ['-selection', 'clipboard']],
+        ['xsel', ['--clipboard', '--input']],
+      ];
   for (const [cmd, args] of candidates) {
     const bin = Bun.which(cmd);
     if (!bin) continue;
@@ -82,7 +95,7 @@ export async function copyToClipboard(text: string): Promise<boolean> {
         clearTimeout(timer);
         resolve(result);
       };
-      const child = spawn(bin, args, { stdio: ['pipe', 'ignore', 'ignore'] });
+      const child = spawn(bin, args, { stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true });
       const timer = setTimeout(() => {
         try {
           child.kill('SIGTERM');
@@ -93,7 +106,7 @@ export async function copyToClipboard(text: string): Promise<boolean> {
       }, CLIPBOARD_TIMEOUT_MS);
       child.once('error', () => done(false));
       child.once('close', code => done(code === 0));
-      child.stdin.end(text);
+      child.stdin.end(text, 'utf8');
     });
     if (ok) return true;
   }
@@ -932,6 +945,10 @@ export function Entry({ entry, continued, streaming, recent, turnNumber, callbac
       const toolFollowUp = callbacks.onOpenFollowUp ? extractToolFollowUpQuestions(entry.call) : undefined;
       const isPlainFileRead = entry.call.kind === 'read' && !!targetInfo && targetExists && !summary.hasDiff &&
         !hasMedia && !(entry.call.content?.length) && entry.call.rawOutput === undefined && entry.call.status !== 'failed';
+      const autoReview = entry.autoReview ?? extractAutoReviewMeta(entry.call._meta);
+      const displayBadges = [...summary.badges];
+      if (autoReview?.escalated) displayBadges.push({ text: 'Escalated', tone: 'warning' });
+      else if (autoReview?.autoApproved) displayBadges.push({ text: 'Auto-approved', tone: 'success' });
       const headerActions = buildToolHeaderActions({
         kind: entry.call.kind,
         hasDiff: summary.hasDiff,
@@ -960,7 +977,7 @@ export function Entry({ entry, continued, streaming, recent, turnNumber, callbac
         targetKind={hideDupTarget ? undefined : summary.targetKind}
         intent={summary.intent}
         {...nativeToolProps}
-        frame={hasMedia ? 'card' : summary.frame} badges={summary.badges.length ? summary.badges : undefined}
+        frame={hasMedia ? 'card' : summary.frame} badges={displayBadges.length ? displayBadges : undefined}
         exit={summary.exit} age={age} took={took} approved={entry.approved}
         status={entry.call.status === 'in_progress' ? 'running' : entry.call.status === 'completed' ? 'done' :
           entry.call.status === 'failed' ? 'error' : 'pending'}
@@ -1019,10 +1036,14 @@ export function Entry({ entry, continued, streaming, recent, turnNumber, callbac
           : <spacer key="lazy" size="none" />}
       </tool>;
     }
-    case 'plan': return <checklist key={entry.id} phases={[{ title: 'Plan', items: entry.entries.map((item, index) => ({
-      id: String(index), text: item.content,
-      status: item.status === 'in_progress' ? 'active' : item.status === 'completed' ? 'done' : 'pending',
-    })) }]} />;
+    case 'plan': {
+      const progress = summarizePlanProgress(entry);
+      const note = progress ? `${progress.done}/${progress.total} done` : undefined;
+      return <checklist key={entry.id} note={note} phases={[{ title: 'Plan', items: entry.entries.map((item, index) => ({
+        id: String(index), text: item.content,
+        status: mapPlanStatusToChecklist(item.status),
+      })) }]} />;
+    }
     case 'notice':
       if (entry.error) {
         return <card key={entry.id} tone="error" icon="x-circle" head="Request failed">
@@ -1048,7 +1069,7 @@ export function Entry({ entry, continued, streaming, recent, turnNumber, callbac
         return <card key={entry.id} icon="check" head={entry.title ?? 'Your response'} meta="Submitted"
           end={<button size="sm" variant="quiet" icon="copy" onClick={() => callbacks.onCopy(entry.text)}>Copy</button>}>
           <col gap="sm">
-            {entry.items.map((item, idx) => <col key={`item-${idx}`} gap="xs">
+            {entry.items.map((item, idx) => <col key={`ans-${idx}`} gap="xs">
               <text wrap="word"><span s="muted">{item.label}</span></text>
               <text wrap="word">{item.value}</text>
             </col>)}
@@ -1070,4 +1091,84 @@ export function Entry({ entry, continued, streaming, recent, turnNumber, callbac
       </trace>;
     }
   }
+}
+
+export function mapPlanStatusToChecklist(status: ExtendedPlanStatus): ChecklistStatus {
+  if (status === 'in_progress') return 'active';
+  if (status === 'completed') return 'done';
+  if (status === 'skipped') return 'dropped';
+  if (status === 'failed') return 'blocked';
+  return 'pending';
+}
+
+export interface SubagentGroupCardProps {
+  readonly id: string;
+  readonly steps: readonly ToolStep[];
+  readonly callbacks: EntryCallbacks;
+  readonly open: boolean;
+  readonly onToggle: (open: boolean) => void;
+}
+
+/** Group consecutive subagent launches into a collapsible multi-agent summary row (expanding cleanly on live work). */
+export function SubagentGroupCard(props: SubagentGroupCardProps): JSX.Element {
+  const runningCount = props.steps.filter(s => s.call.status === 'in_progress' || s.call.status === 'pending').length;
+  const failedCount = props.steps.filter(s => s.call.status === 'failed').length;
+  const anyRunning = runningCount > 0;
+  const status = anyRunning ? 'running' : failedCount > 0 ? 'error' : 'done';
+  const title = anyRunning
+    ? `Starting ${props.steps.length} subagents (${runningCount} running)`
+    : `Started ${props.steps.length} subagents`;
+
+  return <trace key={props.id} variant="summary" role="agy.subagents.group" icon="agent"
+    title={title}
+    summary={title}
+    status={status}
+    open={props.open}
+    lines={props.steps.map(step => {
+      const info = parseSubagentToolStep(step);
+      const st = step.call.status === 'in_progress' ? 'running'
+        : step.call.status === 'failed' ? 'error'
+        : step.call.status === 'completed' ? 'done'
+        : 'pending';
+      return { id: step.id, title: info?.name ?? step.call.title ?? 'Subagent', status: st };
+    })}
+    onToggle={event => props.onToggle(event.open ?? !props.open)}>
+    <col gap="xs">
+      {props.steps.map(step => {
+        const info = parseSubagentToolStep(step);
+        if (!info) return null;
+        const stepRunning = step.call.status === 'in_progress' || step.call.status === 'pending';
+        const age = step.startedAt !== undefined && step.endedAt === undefined && stepRunning
+          ? Math.max(0, props.callbacks.now - step.startedAt)
+          : undefined;
+        const took = step.startedAt !== undefined && step.endedAt !== undefined
+          ? Math.max(0, step.endedAt - step.startedAt)
+          : undefined;
+        const collapsed = props.callbacks.toolFoldOverrides.get(step.id) ?? true;
+        const summary = summarizeToolCall(step.call, props.callbacks.cwd);
+        return <agent key={step.id}
+          name={info.name}
+          agent={info.agentType}
+          task={info.task}
+          status={info.status}
+          model={info.model}
+          badges={info.badges.length ? info.badges : undefined}
+          depth={info.depth}
+          stats={age !== undefined || took !== undefined ? { ...(age !== undefined ? { age } : {}), ...(took !== undefined ? { took } : {}) } : undefined}
+          collapsible
+          collapsed={collapsed}
+          onToggle={event => props.callbacks.onToggleTool(step.id, event.collapsed ?? !collapsed)}>
+          {!collapsed
+            ? <ToolBody call={step.call} step={step} cwd={props.callbacks.cwd} showRawInput={summary.showRawInput}
+              fullCommand={summary.fullCommand} diffMode={props.callbacks.prefs.diffMode} running={stepRunning}
+              supportedKinds={props.callbacks.supportedKinds}
+              summaryTitle={info.name} pathExists={props.callbacks.pathExists ?? cachedPathExists} getBlob={props.callbacks.getBlob}
+              onInspect={props.callbacks.onInspect} onInspectFile={props.callbacks.onInspectFile}
+              onOpenSplit={props.callbacks.onOpenSplit} onRunCommand={props.callbacks.onRunCommand}
+              onAttachPath={props.callbacks.onAttachPath} onCopy={props.callbacks.onCopy} onFixError={props.callbacks.onResend} />
+            : <spacer key="lazy" size="none" />}
+        </agent>;
+      })}
+    </col>
+  </trace>;
 }

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { execFile } from 'node:child_process';
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -10,6 +10,7 @@ import {
   compareSemver,
   detectInstallLocation,
   extractTagFromReleaseUrl,
+  linkLauncher,
   normalizeTag,
   parseSha256Sums,
   resolveLatestTag,
@@ -25,7 +26,7 @@ const execFileAsync = promisify(execFile);
 const tempDirs: string[] = [];
 
 function makeTempDir(): string {
-  const dir = mkdtempSync(join(tmpdir(), 'agy-tern-updater-'));
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'agy-tern-updater-')));
   tempDirs.push(dir);
   return dir;
 }
@@ -35,12 +36,16 @@ async function makeReleaseTarball(versionTag: string): Promise<{ archiveBytes: U
   const folderName = `agy-tern-${versionTag}`;
   const pkgDir = join(root, folderName);
   mkdirSync(join(pkgDir, 'dist'), { recursive: true });
+  mkdirSync(join(pkgDir, 'tern-plugin', 'agy-tern-bridge'), { recursive: true });
   writeFileSync(join(pkgDir, 'package.json'), JSON.stringify({ name: 'agy-tern', version: versionTag.replace(/^v/, '') }));
   writeFileSync(join(pkgDir, 'dist', 'cli.js'), `#!/usr/bin/env bun\nconsole.log('${versionTag}');\n`);
+  writeFileSync(join(pkgDir, 'tern-plugin', 'agy-tern-bridge', 'plugin.toml'), `version = "${versionTag.replace(/^v/, '')}"\n`);
+  writeFileSync(join(pkgDir, 'tern-plugin', 'agy-tern-bridge', 'window.luau'), '-- updated window bridge\n');
+  writeFileSync(join(pkgDir, 'tern-plugin', 'agy-tern-bridge', 'host.luau'), '-- updated host bridge\n');
 
   const archiveName = `agy-tern-${versionTag}.tar.gz`;
   const archivePath = join(root, archiveName);
-  await execFileAsync('tar', ['-czf', archivePath, '-C', root, folderName]);
+  await execFileAsync('tar', ['-czf', archivePath, '-C', root, folderName], { windowsHide: true });
   const archiveBytes = new Uint8Array(readFileSync(archivePath));
   const digest = sha256Hex(archiveBytes);
   return { archiveBytes, sumsText: `${digest}  ${archiveName}\n`, archiveName };
@@ -86,23 +91,31 @@ describe('updater', () => {
     mkdirSync(join(gitRoot, 'dist'), { recursive: true });
     writeFileSync(join(gitRoot, 'package.json'), '{"name":"agy-tern"}');
     writeFileSync(join(gitRoot, 'dist', 'cli.js'), '');
-    const gitLink = join(base, 'bin-git');
-    symlinkSync(join(gitRoot, 'dist', 'cli.js'), gitLink);
-
-    expect(detectInstallLocation(gitLink, join(base, 'data'))).toEqual({ kind: 'git', rootDir: gitRoot });
+    expect(detectInstallLocation(join(gitRoot, 'dist', 'cli.js'), join(base, 'data'))).toEqual({ kind: 'git', rootDir: gitRoot });
 
     const relRoot = join(base, 'data', 'current');
     mkdirSync(join(relRoot, 'dist'), { recursive: true });
     writeFileSync(join(relRoot, 'package.json'), '{"name":"agy-tern"}');
     writeFileSync(join(relRoot, 'dist', 'cli.js'), '');
-    const relLink = join(base, 'bin-rel');
-    symlinkSync(join(relRoot, 'dist', 'cli.js'), relLink);
-
-    expect(detectInstallLocation(relLink, join(base, 'data'))).toEqual({
+    expect(detectInstallLocation(join(relRoot, 'dist', 'cli.js'), join(base, 'data'))).toEqual({
       kind: 'release',
       rootDir: relRoot,
       dataDir: join(base, 'data'),
     });
+
+    if (process.platform !== 'win32') {
+      const gitLink = join(base, 'bin-git');
+      symlinkSync(join(gitRoot, 'dist', 'cli.js'), gitLink);
+      expect(detectInstallLocation(gitLink, join(base, 'data'))).toEqual({ kind: 'git', rootDir: gitRoot });
+
+      const relLink = join(base, 'bin-rel');
+      symlinkSync(join(relRoot, 'dist', 'cli.js'), relLink);
+      expect(detectInstallLocation(relLink, join(base, 'data'))).toEqual({
+        kind: 'release',
+        rootDir: relRoot,
+        dataDir: join(base, 'data'),
+      });
+    }
   });
 
   test('resolves latest release tag via redirect URL and falls back to REST API', async () => {
@@ -200,11 +213,17 @@ describe('updater', () => {
     // Failed checksum leaves existing installation untouched.
     expect(readFileSync(join(currentDir, 'dist', 'cli.js'), 'utf8')).toContain('old');
 
+    const ternConfigDir = join(base, 'tern-cfg');
+    const pluginDir = join(ternConfigDir, 'plugins', 'agy-tern-bridge');
+    mkdirSync(pluginDir, { recursive: true });
+    writeFileSync(join(pluginDir, 'plugin.toml'), 'version = "0.0.1"\n');
+
     const updateLogs: string[] = [];
     const updateResult = await runSelfUpdate({
       entryPath: join(currentDir, 'dist', 'cli.js'),
       dataDir,
       binDir,
+      ternConfigDir,
       fetchFn: goodFetch,
       log: line => updateLogs.push(line),
     });
@@ -215,9 +234,18 @@ describe('updater', () => {
       mode: 'release',
     });
     expect(readFileSync(join(currentDir, 'dist', 'cli.js'), 'utf8')).toContain('v9.9.9');
-    const launcher = join(binDir, 'agy-tern');
-    expect(lstatSync(launcher).isSymbolicLink()).toBe(true);
-    expect(readlinkSync(launcher)).toBe(join(currentDir, 'dist', 'cli.js'));
+    expect(readFileSync(join(pluginDir, 'plugin.toml'), 'utf8')).toContain('9.9.9');
+    expect(existsSync(join(pluginDir, 'window.luau'))).toBe(true);
+    expect(existsSync(join(pluginDir, 'host.luau'))).toBe(true);
+    if (process.platform === 'win32') {
+      const shim = join(binDir, 'agy-tern.cmd');
+      expect(existsSync(shim)).toBe(true);
+      expect(readFileSync(shim, 'utf8')).toContain(`bun "${join(currentDir, 'dist', 'cli.js')}" %*`);
+    } else {
+      const launcher = join(binDir, 'agy-tern');
+      expect(lstatSync(launcher).isSymbolicLink()).toBe(true);
+      expect(readlinkSync(launcher)).toBe(join(currentDir, 'dist', 'cli.js'));
+    }
     expect(existsSync(join(dataDir, 'current', 'package.json'))).toBe(true);
   });
 
@@ -280,46 +308,69 @@ describe('updater', () => {
 
     expect(() => validateTarPaths('agy-tern-v1.0.0/dist/cli.js\n')).not.toThrow();
     expect(() => validateTarPaths('/etc/passwd\n')).toThrow('Unsafe archive entry path');
+    expect(() => validateTarPaths('C:/Windows/evil.js\n')).toThrow('Unsafe archive entry path');
     expect(() => validateTarPaths('agy-tern/../../outside.js\n')).toThrow('Unsafe archive path traversal');
     expect(() => validateTarVerboseListing('drwxr-xr-x 0 user staff 0 Jan 1 00:00 agy-tern/\n-rw-r--r-- 0 user staff 10 Jan 1 00:00 agy-tern/cli.js\n')).not.toThrow();
     expect(() => validateTarVerboseListing('lrwxr-xr-x 0 user staff 0 Jan 1 00:00 agy-tern/link -> /etc/passwd\n')).toThrow('Unsafe archive entry type');
 
     // End-to-end check: archive containing a symlink is rejected before extraction.
+    if (process.platform !== 'win32') {
+      const base = makeTempDir();
+      const dataDir = join(base, 'share', 'agy-tern');
+      const binDir = join(base, 'bin');
+      const currentDir = join(dataDir, 'current');
+      mkdirSync(join(currentDir, 'dist'), { recursive: true });
+      writeFileSync(join(currentDir, 'package.json'), JSON.stringify({ name: 'agy-tern', version: CURRENT_VERSION }));
+      writeFileSync(join(currentDir, 'dist', 'cli.js'), 'console.log("old");\n');
+
+      const srcRoot = makeTempDir();
+      const pkgDir = join(srcRoot, 'agy-tern-v9.9.8');
+      mkdirSync(join(pkgDir, 'dist'), { recursive: true });
+      writeFileSync(join(pkgDir, 'package.json'), JSON.stringify({ name: 'agy-tern', version: '9.9.8' }));
+      writeFileSync(join(pkgDir, 'dist', 'cli.js'), 'console.log("evil");\n');
+      symlinkSync('/etc/passwd', join(pkgDir, 'escape-link'));
+      const archiveName = 'agy-tern-v9.9.8.tar.gz';
+      const archivePath = join(srcRoot, archiveName);
+      await execFileAsync('tar', ['-czf', archivePath, '-C', srcRoot, 'agy-tern-v9.9.8']);
+      const archiveBytes = new Uint8Array(readFileSync(archivePath));
+      const sumsText = `${sha256Hex(archiveBytes)}  ${archiveName}\n`;
+
+      const symlinkFetch = (async (input: string | URL | Request) => {
+        const url = String(input);
+        if (url.endsWith(`/${archiveName}`)) return new Response(Buffer.from(archiveBytes), { status: 200 });
+        if (url.endsWith('/SHA256SUMS.txt')) return new Response(sumsText, { status: 200 });
+        return new Response('Not Found', { status: 404 });
+      }) as FetchLike;
+
+      await expect(runSelfUpdate({
+        targetVersion: 'v9.9.8',
+        entryPath: join(currentDir, 'dist', 'cli.js'),
+        dataDir,
+        binDir,
+        fetchFn: symlinkFetch,
+        log: () => {},
+      })).rejects.toThrow('Unsafe archive entry type');
+      expect(readFileSync(join(currentDir, 'dist', 'cli.js'), 'utf8')).toContain('old');
+    }
+  });
+
+  test('writes and updates Windows .cmd launcher shims safely with --force checks', () => {
     const base = makeTempDir();
-    const dataDir = join(base, 'share', 'agy-tern');
     const binDir = join(base, 'bin');
-    const currentDir = join(dataDir, 'current');
-    mkdirSync(join(currentDir, 'dist'), { recursive: true });
-    writeFileSync(join(currentDir, 'package.json'), JSON.stringify({ name: 'agy-tern', version: CURRENT_VERSION }));
-    writeFileSync(join(currentDir, 'dist', 'cli.js'), 'console.log("old");\n');
+    const targetCli = 'C:\\Users\\alice\\AppData\\Local\\agy-tern\\data\\current\\dist\\cli.js';
+    const shimPath = linkLauncher(targetCli, binDir, false, 'win32');
+    expect(shimPath).toBe(join(binDir, 'agy-tern.cmd'));
+    expect(readFileSync(shimPath, 'utf8')).toBe(`@echo off\r\nbun "${targetCli}" %*\r\n`);
 
-    const srcRoot = makeTempDir();
-    const pkgDir = join(srcRoot, 'agy-tern-v9.9.8');
-    mkdirSync(join(pkgDir, 'dist'), { recursive: true });
-    writeFileSync(join(pkgDir, 'package.json'), JSON.stringify({ name: 'agy-tern', version: '9.9.8' }));
-    writeFileSync(join(pkgDir, 'dist', 'cli.js'), 'console.log("evil");\n');
-    symlinkSync('/etc/passwd', join(pkgDir, 'escape-link'));
-    const archiveName = 'agy-tern-v9.9.8.tar.gz';
-    const archivePath = join(srcRoot, archiveName);
-    await execFileAsync('tar', ['-czf', archivePath, '-C', srcRoot, 'agy-tern-v9.9.8']);
-    const archiveBytes = new Uint8Array(readFileSync(archivePath));
-    const sumsText = `${sha256Hex(archiveBytes)}  ${archiveName}\n`;
+    // Idempotent repeat call.
+    expect(linkLauncher(targetCli, binDir, false, 'win32')).toBe(shimPath);
 
-    const symlinkFetch = (async (input: string | URL | Request) => {
-      const url = String(input);
-      if (url.endsWith(`/${archiveName}`)) return new Response(Buffer.from(archiveBytes), { status: 200 });
-      if (url.endsWith('/SHA256SUMS.txt')) return new Response(sumsText, { status: 200 });
-      return new Response('Not Found', { status: 404 });
-    }) as FetchLike;
+    // Unrelated batch file refuses overwrite without force.
+    writeFileSync(shimPath, '@echo off\r\necho custom-tool\r\n', 'utf8');
+    expect(() => linkLauncher(targetCli, binDir, false, 'win32')).toThrow('--force');
 
-    await expect(runSelfUpdate({
-      targetVersion: 'v9.9.8',
-      entryPath: join(currentDir, 'dist', 'cli.js'),
-      dataDir,
-      binDir,
-      fetchFn: symlinkFetch,
-      log: () => {},
-    })).rejects.toThrow('Unsafe archive entry type');
-    expect(readFileSync(join(currentDir, 'dist', 'cli.js'), 'utf8')).toContain('old');
+    // Overwrites when force is true.
+    linkLauncher(targetCli, binDir, true, 'win32');
+    expect(readFileSync(shimPath, 'utf8')).toBe(`@echo off\r\nbun "${targetCli}" %*\r\n`);
   });
 });

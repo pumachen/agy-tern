@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { chmod, mkdir, open, readFile, rename, rm } from 'node:fs/promises';
-import { homedir } from 'node:os';
+import { mkdir, open, readFile, rename, rm } from 'node:fs/promises';
 import { isAbsolute, join, resolve } from 'node:path';
+import { chmodBestEffort, defaultAgyTernStateDir } from './platform';
 
 /**
  * Non-secret per-workspace preset (model, thinking, mode, extra dirs, and optional AGY_ACCOUNT email hint).
@@ -112,11 +112,7 @@ export class WorkspaceProfilesStore {
   private writeChain: Promise<unknown> = Promise.resolve();
 
   constructor(stateDirectory?: string) {
-    const xdgState = process.env.XDG_STATE_HOME;
-    this.directory = resolve(stateDirectory ?? join(
-      xdgState && isAbsolute(xdgState) ? xdgState : join(homedir(), '.local', 'state'),
-      'agy-tern',
-    ));
+    this.directory = resolve(stateDirectory ?? defaultAgyTernStateDir());
     this.filePath = join(this.directory, 'profiles.json');
   }
 
@@ -159,12 +155,12 @@ export class WorkspaceProfilesStore {
       .slice(0, MAX_PROFILES);
     const trimmed: ProfileMap = Object.fromEntries(entries);
     await mkdir(this.directory, { recursive: true, mode: 0o700 });
-    await chmod(this.directory, 0o700);
+    await chmodBestEffort(this.directory, 0o700);
     const temporary = join(this.directory, `${randomUUID()}.tmp`);
     const file = await open(temporary, 'wx', 0o600);
     try {
       try {
-        await file.chmod(0o600);
+        if (process.platform !== 'win32') await file.chmod(0o600);
         await file.writeFile(`${JSON.stringify(trimmed, null, 2)}\n`, 'utf8');
       } finally {
         await file.close();

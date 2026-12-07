@@ -1,5 +1,10 @@
 import { expect, test } from 'bun:test';
-import { Conversation } from '../src/model';
+import {
+  Conversation,
+  extractAutoReviewMeta,
+  parseUpdateStepsToolCall,
+  summarizePlanProgress,
+} from '../src/model';
 
 test('keeps messages and tools in first-observed order, merging partial tool snapshots', () => {
   const chat = new Conversation();
@@ -139,4 +144,90 @@ test('settles dangling in-progress tool steps cleanly when a turn finishes or ab
   const stepAbort = chat.getTool('t-abort');
   expect(stepAbort?.call.status).toBe('failed');
   expect(stepAbort?.endedAt).toBe(500);
+});
+
+test('extracts _meta.antigravity.autoReview metadata and promotes update_steps tool calls into plans', () => {
+  expect(extractAutoReviewMeta(undefined)).toBeUndefined();
+  expect(extractAutoReviewMeta({
+    antigravity: { autoReview: { decision: 'auto_approved' } },
+  })).toEqual({
+    decision: 'auto_approved',
+    autoApproved: true,
+    escalated: false,
+  });
+  expect(extractAutoReviewMeta({
+    antigravity: {
+      autoReview: {
+        decision: 'escalate',
+        trigger: 'destructive_shell',
+        reason: 'Recursive rm outside tmp',
+      },
+    },
+  })).toEqual({
+    decision: 'escalate',
+    trigger: 'destructive_shell',
+    reason: 'Recursive rm outside tmp',
+    autoApproved: false,
+    escalated: true,
+  });
+
+  const arraySteps = parseUpdateStepsToolCall({
+    toolCallId: 'u1',
+    name: 'update_steps',
+    rawInput: {
+      steps: [
+        { title: 'Inspect types', status: 'done' },
+        { title: 'Wire handlers', status: 'in_progress' },
+        { title: 'Optional cleanup', status: 'skipped' },
+        { title: 'Failed probe', status: 'failed' },
+      ],
+    },
+  });
+  expect(arraySteps).toEqual([
+    { content: 'Inspect types', status: 'completed', priority: 'medium' },
+    { content: 'Wire handlers', status: 'in_progress', priority: 'medium' },
+    { content: 'Optional cleanup', status: 'skipped', priority: 'medium' },
+    { content: 'Failed probe', status: 'failed', priority: 'medium' },
+  ]);
+
+  const jsonSteps = parseUpdateStepsToolCall({
+    toolCallId: 'u2',
+    name: 'default_api:update_steps',
+    rawInput: {
+      steps: JSON.stringify([{ title: 'Run tests', status: 'in_progress' }]),
+    },
+  });
+  expect(jsonSteps).toEqual([{ content: 'Run tests', status: 'in_progress', priority: 'medium' }]);
+
+  const chat = new Conversation();
+  chat.update({
+    sessionUpdate: 'tool_call',
+    toolCallId: 'up1',
+    name: 'update_steps',
+    title: 'Update steps',
+    status: 'completed',
+    rawInput: {
+      steps: [
+        { title: 'Build API', status: 'done' },
+        { title: 'Run E2E', status: 'in_progress' },
+        { title: 'Skip old step', status: 'skipped' },
+      ],
+    },
+    _meta: { antigravity: { autoReview: { decision: 'auto_approved' } } },
+  });
+  const toolEntry = chat.getTool('up1');
+  expect(toolEntry?.promotedToPlan).toBe(true);
+  expect(toolEntry?.autoReview).toMatchObject({ autoApproved: true, escalated: false });
+  expect(chat.currentPlan?.entries).toEqual([
+    { content: 'Build API', status: 'completed', priority: 'medium' },
+    { content: 'Run E2E', status: 'in_progress', priority: 'medium' },
+    { content: 'Skip old step', status: 'skipped', priority: 'medium' },
+  ]);
+  expect(summarizePlanProgress(chat.currentPlan)).toEqual({
+    done: 1,
+    active: 1,
+    failed: 0,
+    skipped: 1,
+    total: 3,
+  });
 });

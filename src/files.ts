@@ -32,11 +32,14 @@ const CLIPBOARD_IMAGE_MIMES: ReadonlyArray<{ mime: string; ext: string }> = [
 
 export type ClipboardExec = (cmd: string, args: string[], maxBytes: number) => Promise<Buffer | undefined>;
 
+const WINDOWS_GET_CLIPBOARD_TEXT =
+  '$t = Get-Clipboard -Raw; if ($null -ne $t) { $b = [System.Text.Encoding]::UTF8.GetBytes($t); [Console]::OpenStandardOutput().Write($b, 0, $b.Length) }';
+
 async function runBinaryCommand(cmd: string, args: string[], maxBytes: number): Promise<Buffer | undefined> {
   const bin = Bun.which(cmd);
   if (!bin) return undefined;
   return new Promise(resolvePromise => {
-    const child = spawn(bin, args, { stdio: ['ignore', 'pipe', 'ignore'] });
+    const child = spawn(bin, args, { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
     const chunks: Buffer[] = [];
     let total = 0;
     let settled = false;
@@ -205,7 +208,8 @@ export async function readClipboardImage(
   };
 
   const tryPowershellClipboard = async (): Promise<{ tried: boolean; loaded?: LoadedImageAttachment; error?: string }> => {
-    if (!hasCmd('powershell.exe')) return { tried: false };
+    const psBin = hasCmd('pwsh.exe') ? 'pwsh.exe' : hasCmd('powershell.exe') ? 'powershell.exe' : undefined;
+    if (!psBin) return { tried: false };
     const script = [
       'Add-Type -AssemblyName System.Windows.Forms;',
       'Add-Type -AssemblyName System.Drawing;',
@@ -216,7 +220,11 @@ export async function readClipboardImage(
       '  [Convert]::ToBase64String($ms.ToArray());',
       '}',
     ].join(' ');
-    const b64Buf = await exec('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], Math.ceil(MAX_IMAGE_BYTES * 1.4) + 1024);
+    const b64Buf = await exec(
+      psBin,
+      ['-STA', '-NoProfile', '-NonInteractive', '-Command', script],
+      Math.ceil(MAX_IMAGE_BYTES * 1.4) + 1024,
+    );
     const b64 = b64Buf?.toString('utf8').trim() ?? '';
     if (!b64) return { tried: true };
     const payload = Buffer.from(b64, 'base64');
@@ -237,17 +245,19 @@ export async function readClipboardImage(
 
   const candidates = platform === 'darwin'
     ? [tryPngpaste, tryMacOsascript]
-    : isWayland
-      ? [
-        () => tryTool('wl-paste', ['--list-types'], mime => ['--no-newline', '--type', mime]),
-        () => tryTool('xclip', ['-selection', 'clipboard', '-t', 'TARGETS', '-o'], mime => ['-selection', 'clipboard', '-t', mime, '-o']),
-        tryPowershellClipboard,
-      ]
-      : [
-        () => tryTool('xclip', ['-selection', 'clipboard', '-t', 'TARGETS', '-o'], mime => ['-selection', 'clipboard', '-t', mime, '-o']),
-        () => tryTool('wl-paste', ['--list-types'], mime => ['--no-newline', '--type', mime]),
-        tryPowershellClipboard,
-      ];
+    : platform === 'win32'
+      ? [tryPowershellClipboard]
+      : isWayland
+        ? [
+          () => tryTool('wl-paste', ['--list-types'], mime => ['--no-newline', '--type', mime]),
+          () => tryTool('xclip', ['-selection', 'clipboard', '-t', 'TARGETS', '-o'], mime => ['-selection', 'clipboard', '-t', mime, '-o']),
+          tryPowershellClipboard,
+        ]
+        : [
+          () => tryTool('xclip', ['-selection', 'clipboard', '-t', 'TARGETS', '-o'], mime => ['-selection', 'clipboard', '-t', mime, '-o']),
+          () => tryTool('wl-paste', ['--list-types'], mime => ['--no-newline', '--type', mime]),
+          tryPowershellClipboard,
+        ];
 
   let anyToolAvailable = false;
   for (const probe of candidates) {
@@ -260,9 +270,11 @@ export async function readClipboardImage(
     throw new Error(
       platform === 'darwin'
         ? 'No clipboard image utility available (install pngpaste: brew install pngpaste).'
-        : isWayland
-          ? 'No clipboard image utility available. Install wl-clipboard (e.g. sudo dnf install wl-clipboard or sudo apt install wl-clipboard).'
-          : 'No clipboard image utility available. Install xclip (e.g. sudo dnf install xclip or sudo apt install xclip).',
+        : platform === 'win32'
+          ? 'No PowerShell clipboard utility available (powershell.exe or pwsh.exe is required).'
+          : isWayland
+            ? 'No clipboard image utility available. Install wl-clipboard (e.g. sudo dnf install wl-clipboard or sudo apt install wl-clipboard).'
+            : 'No clipboard image utility available. Install xclip (e.g. sudo dnf install xclip or sudo apt install xclip).',
     );
   }
   throw new Error('Clipboard does not contain a PNG, JPEG, or WebP image.');
@@ -283,21 +295,28 @@ export async function readClipboardText(
   const isWayland = (options?.waylandDisplay ?? process.env.WAYLAND_DISPLAY ?? '').trim().length > 0;
   const maxBytes = 256 * 1024;
 
+  const winCommands: Array<[string, string[]]> = [
+    ['pwsh.exe', ['-STA', '-NoProfile', '-NonInteractive', '-Command', WINDOWS_GET_CLIPBOARD_TEXT]],
+    ['powershell.exe', ['-STA', '-NoProfile', '-NonInteractive', '-Command', WINDOWS_GET_CLIPBOARD_TEXT]],
+  ];
+
   const commands: Array<[string, string[]]> = platform === 'darwin'
     ? [['pbpaste', []]]
-    : isWayland
-      ? [
-        ['wl-paste', ['--no-newline']],
-        ['xclip', ['-selection', 'clipboard', '-o']],
-        ['xsel', ['--clipboard', '--output']],
-        ['powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', 'Get-Clipboard']],
-      ]
-      : [
-        ['xclip', ['-selection', 'clipboard', '-o']],
-        ['xsel', ['--clipboard', '--output']],
-        ['wl-paste', ['--no-newline']],
-        ['powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', 'Get-Clipboard']],
-      ];
+    : platform === 'win32'
+      ? winCommands
+      : isWayland
+        ? [
+          ['wl-paste', ['--no-newline']],
+          ['xclip', ['-selection', 'clipboard', '-o']],
+          ['xsel', ['--clipboard', '--output']],
+          ...winCommands,
+        ]
+        : [
+          ['xclip', ['-selection', 'clipboard', '-o']],
+          ['xsel', ['--clipboard', '--output']],
+          ['wl-paste', ['--no-newline']],
+          ...winCommands,
+        ];
 
   for (const [cmd, args] of commands) {
     if (!hasCmd(cmd)) continue;

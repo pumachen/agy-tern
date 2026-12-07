@@ -1,6 +1,7 @@
 import { realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
 import type { SessionConfigOption, SessionInfo } from '@agentclientprotocol/sdk';
+import type { AgyHookEntry, AgySkillEntry, CodeSearchMatch, SessionArtifactEntry } from './agy-settings';
 import { commandCategory, filterCommands, type Command } from './commands';
 import { draftKey, type Draft } from './draft';
 import type { AgentEntry, McpServerEntry, PluginEntry } from './extensions';
@@ -69,9 +70,22 @@ export function groupSelectConfigOptions(option: Extract<SessionConfigOption, { 
     label: string;
     options: Array<{ value: string; name: string; description?: string | null }>;
   }> = [];
+  const isModelOption = option.category === 'model' || option.id === 'model';
   for (const entry of option.options) {
     if ('group' in entry) {
       groups.push({ id: entry.group, label: entry.name, options: [...entry.options] });
+    } else if (isModelOption) {
+      const text = `${entry.value} ${entry.name}`.toLowerCase();
+      const family: { id: string; label: string } = text.includes('orchestrator')
+        ? { id: 'orchestrator', label: 'Orchestrator' }
+        : text.includes('gemini')
+          ? { id: 'gemini', label: 'Gemini' }
+          : text.includes('claude')
+            ? { id: 'claude', label: 'Claude' }
+            : { id: 'other', label: 'Other' };
+      const existing = groups.find(group => group.id === family.id);
+      if (existing) existing.options.push(entry);
+      else groups.push({ id: family.id, label: family.label, options: [entry] });
     } else {
       const ungrouped = groups.find(group => group.id === 'options');
       if (ungrouped) ungrouped.options.push(entry);
@@ -79,6 +93,33 @@ export function groupSelectConfigOptions(option: Extract<SessionConfigOption, { 
     }
   }
   return groups;
+}
+
+export function filterSkillsList(skills: readonly AgySkillEntry[], pickerTab: string, query: string): AgySkillEntry[] {
+  const needle = query.trim().toLowerCase();
+  return skills
+    .filter(s => pickerTab === 'all' || s.scope === pickerTab)
+    .filter(s => !needle || `${s.name} ${s.description} ${s.scope} ${s.pluginName ?? ''}`.toLowerCase().includes(needle));
+}
+
+export function filterHooksList(hooks: readonly AgyHookEntry[], pickerTab: string, query: string): AgyHookEntry[] {
+  const needle = query.trim().toLowerCase();
+  return hooks
+    .filter(h => pickerTab === 'all' || h.scope === pickerTab)
+    .filter(h => !needle || `${h.event} ${h.matcher} ${h.command} ${h.pluginName ?? ''} ${h.scope}`.toLowerCase().includes(needle));
+}
+
+export function filterArtifactsList(artifacts: readonly SessionArtifactEntry[], pickerTab: string, query: string): SessionArtifactEntry[] {
+  const needle = query.trim().toLowerCase();
+  return artifacts
+    .filter(a => pickerTab === 'all' || (pickerTab === 'docs' ? a.kind !== 'image' : a.kind === 'image'))
+    .filter(a => !needle || `${a.name} ${a.kind} ${a.path}`.toLowerCase().includes(needle));
+}
+
+export function filterCodeSearchMatches(matches: readonly CodeSearchMatch[], query: string): CodeSearchMatch[] {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return [...matches];
+  return matches.filter(m => `${m.path}:${m.line} ${m.preview}`.toLowerCase().includes(needle));
 }
 
 export function filterCommandsForTab(commands: readonly Command[], pickerTab: string, query: string): Command[] {
@@ -136,16 +177,14 @@ export function sessionRowMatchesQuery(
   return { matched: false, chatOnlyMatch: false };
 }
 
-/** Canonicalize a workspace path for equality checks (resolves symlinks and normalizes Unicode NFC). */
+/** Resolve symlinks and normalize Unicode form so macOS/Linux workspace paths match reliably. */
 export function normalizeWorkspacePath(target: string): string {
-  const abs = resolve(target);
-  let canonical = abs;
+  const resolved = resolve(target);
   try {
-    canonical = realpathSync(abs);
+    return realpathSync(resolved).normalize('NFC');
   } catch {
-    canonical = abs;
+    return resolved.normalize('NFC');
   }
-  return canonical.normalize('NFC');
 }
 
 export function filterSessionRows(
@@ -263,6 +302,38 @@ export type PickerModel =
     filtered: readonly SessionInfo[];
   }
   | {
+    kind: 'skills';
+    tabIds: readonly string[];
+    tabs: readonly PickerTabSpec[];
+    visibleIds: readonly string[];
+    selectedId: string;
+    filtered: readonly AgySkillEntry[];
+  }
+  | {
+    kind: 'hooks';
+    tabIds: readonly string[];
+    tabs: readonly PickerTabSpec[];
+    visibleIds: readonly string[];
+    selectedId: string;
+    filtered: readonly AgyHookEntry[];
+  }
+  | {
+    kind: 'artifacts';
+    tabIds: readonly string[];
+    tabs: readonly PickerTabSpec[];
+    visibleIds: readonly string[];
+    selectedId: string;
+    filtered: readonly SessionArtifactEntry[];
+  }
+  | {
+    kind: 'codesearch';
+    tabIds: readonly string[];
+    tabs: readonly PickerTabSpec[];
+    visibleIds: readonly string[];
+    selectedId: string;
+    filtered: readonly CodeSearchMatch[];
+  }
+  | {
     kind: 'config';
     tabIds: readonly string[];
     tabs: readonly PickerTabSpec[] | undefined;
@@ -286,6 +357,10 @@ export type PickerPanelInput =
   | { kind: 'tasks' }
   | { kind: 'changes' }
   | { kind: 'sessions' }
+  | { kind: 'skills' }
+  | { kind: 'hooks' }
+  | { kind: 'artifacts' }
+  | { kind: 'codesearch' }
   | { kind: 'config'; option: Extract<SessionConfigOption, { type: 'select' }> };
 
 export interface PickerModelInput {
@@ -299,6 +374,10 @@ export interface PickerModelInput {
   pluginsList: readonly PluginEntry[];
   agentsList: readonly AgentEntry[];
   templatesList: readonly PromptTemplate[];
+  skillsList?: readonly AgySkillEntry[];
+  hooksList?: readonly AgyHookEntry[];
+  artifactsList?: readonly SessionArtifactEntry[];
+  codeSearchMatches?: readonly CodeSearchMatch[];
   entries: readonly TranscriptEntry[];
   entriesRevision: number;
   sessionDiffs: readonly SessionDiffItem[];
@@ -490,9 +569,18 @@ export function buildPickerModel(input: PickerModelInput): PickerModel {
         allRowsMap.set(input.activeSessionId, activeRow);
       }
       const workspaceValues = [...workspaceRows.values()];
-      const workspaceCount = filterSessionRows(workspaceValues, input.localNames, input.activeSessionId, input.sessionTitle, 'workspace', '', { currentCwd: cwd }).length;
-      const sourceRows = pickerTab === 'workspace' ? workspaceValues : [...allRowsMap.values()];
-      const namedRowsCount = [...allRowsMap.values()].filter(row => !!input.localNames.get(row.sessionId)).length;
+      const allValues = [...allRowsMap.values()];
+      const sourceRows = pickerTab === 'workspace' ? workspaceValues : allValues;
+      const workspaceCount = filterSessionRows(
+        workspaceValues,
+        input.localNames,
+        input.activeSessionId,
+        input.sessionTitle,
+        'workspace',
+        '',
+        { currentCwd: cwd },
+      ).length;
+      const namedRowsCount = allValues.filter(row => !!input.localNames.get(row.sessionId)).length;
       const filtered = filterSessionRows(
         sourceRows,
         input.localNames,
@@ -519,6 +607,59 @@ export function buildPickerModel(input: PickerModelInput): PickerModel {
         selectedId: pickSelectedId(visibleIds, pickerSelected),
         allRowsCount: allRowsMap.size,
         namedRowsCount,
+        filtered,
+      };
+    }
+    case 'skills': {
+      const visible = filterSkillsList(input.skillsList ?? [], 'all', query);
+      const filtered = pickerTab === 'all' ? visible : visible.filter(s => s.scope === pickerTab);
+      const tabIds = ['all', 'workspace', 'global', 'plugin', 'builtin'] as const;
+      const tabs: PickerTabSpec[] = [
+        { id: 'all', label: 'All', count: visible.length },
+        { id: 'workspace', label: 'Workspace', count: visible.filter(s => s.scope === 'workspace').length },
+        { id: 'global', label: 'Global', count: visible.filter(s => s.scope === 'global').length },
+        { id: 'plugin', label: 'Plugins', count: visible.filter(s => s.scope === 'plugin').length },
+        { id: 'builtin', label: 'Built-in', count: visible.filter(s => s.scope === 'builtin').length },
+      ];
+      const visibleIds = filtered.map(s => s.name);
+      return { kind: 'skills', tabIds, tabs, visibleIds, selectedId: pickSelectedId(visibleIds, pickerSelected), filtered };
+    }
+    case 'hooks': {
+      const visible = filterHooksList(input.hooksList ?? [], 'all', query);
+      const filtered = pickerTab === 'all' ? visible : visible.filter(h => h.scope === pickerTab);
+      const tabIds = ['all', 'workspace', 'global', 'plugin'] as const;
+      const tabs: PickerTabSpec[] = [
+        { id: 'all', label: 'All', count: visible.length },
+        { id: 'workspace', label: 'Workspace', count: visible.filter(h => h.scope === 'workspace').length },
+        { id: 'global', label: 'Global', count: visible.filter(h => h.scope === 'global').length },
+        { id: 'plugin', label: 'Plugins', count: visible.filter(h => h.scope === 'plugin').length },
+      ];
+      const visibleIds = filtered.map(h => h.id);
+      return { kind: 'hooks', tabIds, tabs, visibleIds, selectedId: pickSelectedId(visibleIds, pickerSelected), filtered };
+    }
+    case 'artifacts': {
+      const visible = filterArtifactsList(input.artifactsList ?? [], 'all', query);
+      const filtered = pickerTab === 'all'
+        ? visible
+        : visible.filter(a => (pickerTab === 'docs' ? a.kind !== 'image' : a.kind === 'image'));
+      const tabIds = ['all', 'docs', 'images'] as const;
+      const tabs: PickerTabSpec[] = [
+        { id: 'all', label: 'All', count: visible.length },
+        { id: 'docs', label: 'Docs', count: visible.filter(a => a.kind !== 'image').length },
+        { id: 'images', label: 'Images', count: visible.filter(a => a.kind === 'image').length },
+      ];
+      const visibleIds = filtered.map(a => a.path);
+      return { kind: 'artifacts', tabIds, tabs, visibleIds, selectedId: pickSelectedId(visibleIds, pickerSelected), filtered };
+    }
+    case 'codesearch': {
+      const filtered = input.codeSearchMatches ?? [];
+      const visibleIds = filtered.map(m => m.id);
+      return {
+        kind: 'codesearch',
+        tabIds: ['all'],
+        tabs: [{ id: 'all', label: 'Matches', count: filtered.length }],
+        visibleIds,
+        selectedId: pickSelectedId(visibleIds, pickerSelected),
         filtered,
       };
     }

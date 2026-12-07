@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { chmod, mkdir, open, readFile, rename, rm } from 'node:fs/promises';
-import { homedir } from 'node:os';
-import { isAbsolute, join, resolve } from 'node:path';
+import { mkdir, open, readFile, rename, rm } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
+import { chmodBestEffort, defaultAgyTernStateDir } from './platform';
 
 export type DiffMode = 'auto' | 'unified' | 'split';
 export type ToolDisplay = 'compact' | 'expanded';
@@ -140,11 +140,7 @@ export class PrefsStore {
   private writeChain: Promise<unknown> = Promise.resolve();
 
   constructor(stateDirectory?: string) {
-    const xdgState = process.env.XDG_STATE_HOME;
-    this.directory = resolve(stateDirectory ?? join(
-      xdgState && isAbsolute(xdgState) ? xdgState : join(homedir(), '.local', 'state'),
-      'agy-tern',
-    ));
+    this.directory = resolve(stateDirectory ?? defaultAgyTernStateDir());
     this.filePath = join(this.directory, 'prefs.json');
   }
 
@@ -179,12 +175,12 @@ export class PrefsStore {
   private async writeNormalized(prefs: UserPrefs): Promise<UserPrefs> {
     const normalized = normalizePrefs(prefs);
     await mkdir(this.directory, { recursive: true, mode: 0o700 });
-    await chmod(this.directory, 0o700);
+    await chmodBestEffort(this.directory, 0o700);
     const temporary = join(this.directory, `${randomUUID()}.tmp`);
     const file = await open(temporary, 'wx', 0o600);
     try {
       try {
-        await file.chmod(0o600);
+        if (process.platform !== 'win32') await file.chmod(0o600);
         await file.writeFile(`${JSON.stringify(normalized, null, 2)}\n`, 'utf8');
       } finally {
         await file.close();

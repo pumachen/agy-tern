@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { chmod, mkdir, open, readFile, rename, rm } from 'node:fs/promises';
-import { homedir } from 'node:os';
-import { isAbsolute, join, resolve } from 'node:path';
+import { mkdir, open, readFile, rename, rm } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
+import { chmodBestEffort, defaultAgyTernStateDir } from './platform';
 
 export interface PromptTemplate {
   name: string;
@@ -27,12 +27,7 @@ export class PromptTemplatesStore {
   private writeChain: Promise<unknown> = Promise.resolve();
 
   constructor(cwd: string, stateDirectory?: string) {
-    const xdgState = process.env.XDG_STATE_HOME;
-    this.directory = resolve(stateDirectory ?? join(
-      xdgState && isAbsolute(xdgState) ? xdgState : join(homedir(), '.local', 'state'),
-      'agy-tern',
-      'templates',
-    ));
+    this.directory = resolve(stateDirectory ?? join(defaultAgyTernStateDir(), 'templates'));
     const key = createHash('sha256').update(resolve(cwd)).digest('hex');
     this.filePath = join(this.directory, `${key}.json`);
   }
@@ -71,7 +66,7 @@ export class PromptTemplatesStore {
 
   private async writeAll(rows: readonly PromptTemplate[]): Promise<PromptTemplate[]> {
     await mkdir(this.directory, { recursive: true, mode: 0o700 });
-    await chmod(this.directory, 0o700);
+    await chmodBestEffort(this.directory, 0o700);
     const temp = join(this.directory, `.${randomUUID()}.tmp`);
     const handle = await open(temp, 'wx', 0o600);
     try {
@@ -82,7 +77,7 @@ export class PromptTemplatesStore {
     }
     try {
       await rename(temp, this.filePath);
-      await chmod(this.filePath, 0o600);
+      await chmodBestEffort(this.filePath, 0o600);
     } catch (error) {
       await rm(temp, { force: true }).catch(() => {});
       throw error;

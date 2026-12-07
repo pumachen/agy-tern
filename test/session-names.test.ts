@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { SessionNames } from '../src/session-names';
+import { deriveAutoSessionTitle, SessionNames } from '../src/session-names';
 
 let root: string;
 let directory: string;
@@ -190,5 +190,22 @@ describe('session name state directory', () => {
       setting === 'absolute' ? join(root, 'xdg') : join(root, '.local', 'state'), 'agy-tern', 'session-names',
     ));
     expect(await explicit.get('session')).toBe('Private label');
+  });
+});
+
+describe('auto-derived session titles', () => {
+  test('collapses whitespace, strips control chars, avoids splitting surrogates, and persists cleanly', async () => {
+    expect(deriveAutoSessionTitle('   \n\t  ')).toBeUndefined();
+    expect(deriveAutoSessionTitle('  Fix\x1b[31m\n\tparser\u0085bug\u2028now  ')).toBe('Fix [31m parser bug now');
+
+    const longText = `${'a'.repeat(47)}\u{1F600}tail`;
+    const derived = deriveAutoSessionTitle(longText, 48);
+    expect(derived).toBe(`${'a'.repeat(47)}\u{1F600}`);
+    expect(derived?.isWellFormed()).toBe(true);
+
+    const loneSurrogate = deriveAutoSessionTitle('hello \ud800 world');
+    expect(loneSurrogate?.isWellFormed()).toBe(true);
+    await names.set('auto-sess', derived!);
+    expect(await names.get('auto-sess')).toBe(derived);
   });
 });

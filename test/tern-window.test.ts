@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { chmod, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { buildAttentionSequence, buildProgramStatusSequence, buildProgressSequence, emitProgramStatus, isSafeExternalUrl, openExternalUrl, openInTernSplit, openOfficialAgyInTernSplit, resolveTernTarget, runCommandInTernSplit, sendDesktopNotification, sendTerminalAttention, startAgyMicServe } from '../src/tern-window';
+import { buildAttentionSequence, buildPaneTitleSequence, buildProgramStatusSequence, buildProgressSequence, emitPaneTitle, emitProgramStatus, isSafeExternalUrl, openExternalUrl, openInTernSplit, openOfficialAgyInTernSplit, resolveTernTarget, runCommandInTernSplit, sendDesktopNotification, sendTerminalAttention, startAgyMicServe } from '../src/tern-window';
 
 const dirs: string[] = [];
 
@@ -97,6 +97,34 @@ exit 0
     });
     expect(badAcctSplit.ok).toBe(false);
 
+    const winCmdRes = await runCommandInTernSplit(dir, 'bun test', {
+      block: '@focused',
+      ternBin: fakeTern,
+      platform: 'win32',
+    });
+    expect(winCmdRes).toEqual({ ok: true, target: 'bun test' });
+    expect(await readFile(logFile, 'utf8')).toContain(`split @focused right --cwd ${dir} --keep-open --`);
+    expect(await readFile(logFile, 'utf8')).toContain('-NoLogo -Command bun test');
+
+    const winAcctSplit = await openOfficialAgyInTernSplit(dir, {
+      executable: 'C:\\tools\\agy.cmd',
+      accountHint: 'dev@example.com',
+      block: '@focused',
+      ternBin: fakeTern,
+      platform: 'win32',
+    });
+    expect(winAcctSplit.ok).toBe(true);
+    expect(await readFile(logFile, 'utf8')).toContain("powershell.exe -NoLogo -Command $env:AGY_ACCOUNT='dev@example.com'; & 'C:\\tools\\agy.cmd' --sandbox");
+
+    const winCmdExecSplit = await openOfficialAgyInTernSplit(dir, {
+      executable: 'C:\\tools\\agy.cmd',
+      block: '@focused',
+      ternBin: fakeTern,
+      platform: 'win32',
+    });
+    expect(winCmdExecSplit.ok).toBe(true);
+    expect(await readFile(logFile, 'utf8')).toContain('cmd.exe /d /s /c "C:\\tools\\agy.cmd --sandbox"');
+
     expect(() => startAgyMicServe('agy', dir, '0.0.0.0:4713')).toThrow('loopback');
   });
 
@@ -122,6 +150,15 @@ exit 0
     expect(statusOut).toBe('');
     expect(emitProgramStatus('blocked', { isTTY: true, write: s => { statusOut += s; } })).toBe(true);
     expect(statusOut).toBe('\x1b]7501;state=blocked\x07\x1b]9;4;4;0\x07');
+
+    expect(buildPaneTitleSequence('  AGY: Fix\x1b]0;spoof\x07\n\u009cbug  ')).toBe('\x1b]0;AGY: Fix ]0;spoof bug\x07');
+    expect(buildPaneTitleSequence('   \n\t  ')).toBe('');
+    expect(buildPaneTitleSequence('x'.repeat(150))).toBe(`\x1b]0;${'x'.repeat(120)}\x07`);
+    let titleOut = '';
+    expect(emitPaneTitle('AGY: Demo', { isTTY: false, write: s => { titleOut += s; } })).toBe(false);
+    expect(titleOut).toBe('');
+    expect(emitPaneTitle('AGY: Demo', { isTTY: true, write: s => { titleOut += s; } })).toBe(true);
+    expect(titleOut).toBe('\x1b]0;AGY: Demo\x07');
   });
 
   test('dispatches OS desktop notification cleanly on Linux/macOS and degrades quietly when unavailable', async () => {
@@ -161,6 +198,17 @@ exit 0
     });
     expect(opened.ok).toBe(true);
     expect(calls[0]).toEqual({ cmd: 'xdg-open', args: ['https://accounts.google.com/o/oauth2/v2/auth'] });
+
+    const winOpened = await openExternalUrl('https://accounts.google.com/o/oauth2/v2/auth', {
+      platform: 'win32',
+      hasCommand: () => false,
+      exec: async (cmd, args) => { calls.push({ cmd, args }); },
+    });
+    expect(winOpened.ok).toBe(true);
+    expect(calls[1]).toEqual({
+      cmd: 'rundll32.exe',
+      args: ['url.dll,FileProtocolHandler', 'https://accounts.google.com/o/oauth2/v2/auth'],
+    });
 
     const blocked = await openExternalUrl('file:///etc/passwd', {
       platform: 'linux',

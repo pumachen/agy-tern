@@ -297,25 +297,52 @@ export function buildUnifiedDiffHunks(oldText: string, newText: string, contextL
   return result;
 }
 
-/** Prefer a workspace-relative path label when inside cwd. */
-export function formatPathLabel(filePath: string, cwd: string): string {
-  if (!filePath || !isAbsolute(filePath)) return filePath;
+/** Prefer a workspace-relative path label when inside cwd; normalize external `../` paths cleanly. */
+export function formatPathLabel(filePath: string, cwd: string, homeDir = homedir()): string {
+  if (!filePath) return filePath;
+  const homeSlash = homeDir.replace(/\\/g, '/').replace(/\/+$/, '');
+  const shortenHome = (absPath: string): string => {
+    const absSlash = absPath.replace(/\\/g, '/');
+    if (!homeSlash) return absPath;
+    const isWinHome = /^[A-Za-z]:(?:\/|$)/.test(homeSlash);
+    const cmpAbs = isWinHome ? absSlash.toLowerCase() : absSlash;
+    const cmpHome = isWinHome ? homeSlash.toLowerCase() : homeSlash;
+    if (cmpAbs === cmpHome) return '~';
+    if (cmpAbs.startsWith(`${cmpHome}/`)) {
+      return `~${absSlash.slice(homeSlash.length)}`;
+    }
+    return absPath;
+  };
+
+  if (!isAbsolute(filePath)) {
+    if (!filePath.startsWith('../') && !filePath.startsWith('..\\') && filePath !== '..') return filePath;
+    const resolved = resolve(cwd, filePath);
+    const relFromResolved = relative(cwd, resolved);
+    if (!relFromResolved) return '.';
+    if (!relFromResolved.startsWith('..') && !isAbsolute(relFromResolved)) return relFromResolved.replace(/\\/g, '/');
+    return shortenHome(resolved);
+  }
   const rel = relative(cwd, filePath);
   if (!rel) return '.';
-  if (rel.startsWith('..') || isAbsolute(rel)) return filePath;
-  return rel;
+  if (rel.startsWith('..') || isAbsolute(rel)) return shortenHome(filePath);
+  return rel.replace(/\\/g, '/');
 }
 
 /** Compact an absolute directory path (substituting `~` for home) for narrow chatbox headers. */
 export function formatCompactWorkspacePath(cwd: string, maxChars = 34, homeDir = homedir()): string {
-  const normalizedHome = homeDir.replace(/\/+$/, '');
-  const withTilde = normalizedHome && (cwd === normalizedHome || cwd.startsWith(`${normalizedHome}/`))
-    ? `~${cwd.slice(normalizedHome.length)}`
-    : cwd;
+  const homeSlash = homeDir.replace(/\\/g, '/').replace(/\/+$/, '');
+  const cwdSlash = cwd.replace(/\\/g, '/').replace(/\/+$/, '') || cwd.replace(/\\/g, '/');
+  const isWinHome = /^[A-Za-z]:(?:\/|$)/.test(homeSlash);
+  const cmpCwd = isWinHome ? cwdSlash.toLowerCase() : cwdSlash;
+  const cmpHome = isWinHome ? homeSlash.toLowerCase() : homeSlash;
+  const withTilde = homeSlash.length > 0 && (cmpCwd === cmpHome || cmpCwd.startsWith(`${cmpHome}/`))
+    ? `~${cwdSlash.slice(homeSlash.length)}`
+    : cwdSlash;
   if (withTilde.length <= maxChars) return withTilde;
   const parts = withTilde.split('/').filter(Boolean);
   if (parts.length <= 2) return `...${withTilde.slice(-(Math.max(8, maxChars - 3)))}`;
-  const prefix = parts[0] === '~' ? '~/' : '/';
+  const rootPrefix = /^[A-Za-z]:$/.test(parts[0] ?? '') ? `${parts[0]}/` : '/';
+  const prefix = parts[0] === '~' ? '~/' : rootPrefix;
   const tail = parts.slice(-2).join('/');
   const compact = `${prefix}.../${tail}`;
   if (compact.length <= maxChars) return compact;
@@ -460,7 +487,10 @@ export function summarizeToolCall(
   const lightweight = (name === 'read' || name === 'search' || name === 'think' || call.kind === 'read' || call.kind === 'search') &&
     !hasDiff && !failed && !hasContent && !hasOutput;
 
-  const rawTitle = (call.title ?? call.toolCallId).trim();
+  const rawTitle = (call.title ?? call.toolCallId).trim().replace(
+    /(?:\.\.[/\\]){3,}[^\s)]+/g,
+    match => formatPathLabel(match, cwd),
+  );
   const isExecute = name === 'bash' || call.kind === 'execute';
   let title = compactToolHeaderText(rawTitle, 72);
   if (isExecute && (rawTitle.includes('\n') || rawTitle.length > 88 || (target && compactToolHeaderText(rawTitle, 88) === target))) {
@@ -1470,7 +1500,6 @@ export interface ResponsiveLayout {
   dirListMaxLines: number;
   showKeyLegend: boolean;
   compactEmpty: boolean;
-  isNarrow: boolean;
 }
 
 export interface ResponsiveLayoutInput {
@@ -1482,6 +1511,8 @@ export interface ResponsiveLayoutInput {
   hasAttachments: boolean;
   hasImageAttachments: boolean;
   hasHud: boolean;
+  hasPinnedPlan?: boolean;
+  pinnedPlanExpanded?: boolean;
 }
 
 /** Derive responsive bounds for transcript scrollback, prose measure, dock, and modals from terminal size. */
@@ -1492,13 +1523,13 @@ export function computeResponsiveLayout(
 ): ResponsiveLayout {
   const safeCols = Math.max(30, Math.round(cols));
   const safeRows = Math.max(12, Math.round(rows));
-  const isNarrow = safeCols < 72;
-  const compactWidth = safeCols < 84;
-  const compactHeight = safeRows < 26;
-  const panelSize: 'lg' | 'full' = compactWidth || compactHeight ? 'full' : 'lg';
-  const inspectSize: 'lg' | 'full' = safeCols >= 104 || compactWidth || compactHeight ? 'full' : 'lg';
-  const proseMaxW = `${Math.max(34, Math.min(116, safeCols - 12))}ch` as const;
-  const showKeyLegend = (opts.userShowKeyLegend && safeRows >= 18 && !isNarrow) || opts.hasPermission;
+  const compactHeight = safeRows < 20;
+  // Keep shared TSP sizing independent of narrow PTY cols so attaching Tern Mobile never shrinks Desktop;
+  // per-client CSS (@media (max-width: 560px)) adapts each viewer cleanly to its own viewport.
+  const panelSize: 'lg' | 'full' = compactHeight ? 'full' : 'lg';
+  const inspectSize: 'lg' | 'full' = 'full';
+  const proseMaxW = '92ch' as const;
+  const showKeyLegend = (opts.userShowKeyLegend && safeRows >= 18) || opts.hasPermission;
   const composerMaxLines = Math.min(opts.userComposerLines, Math.max(2, Math.floor(safeRows * 0.25)));
   const dockPopupMaxLines = safeRows < 20 ? 3 : safeRows < 28 ? 4 : safeRows < 38 ? 6 : 8;
   const modalListMaxLines = Math.max(4, Math.min(12, Math.floor(safeRows * 0.45)));
@@ -1506,9 +1537,10 @@ export function computeResponsiveLayout(
   const inspectBodyMaxH = `${Math.max(5, safeRows - 9)}lines` as const;
   const approvalBodyLines = Math.max(4, Math.min(10, Math.floor(safeRows * 0.3)));
   const approvalBodyMaxH = `${approvalBodyLines}lines` as const;
-  const compactEmpty = safeRows < 22 || safeCols < 56;
+  const compactEmpty = safeRows < 18;
 
-  const baseDock = (safeRows >= 16 ? 6 : 5) + (showKeyLegend ? (safeCols < 80 ? 2 : 1) : 0);
+  const baseDock = (safeRows >= 16 ? 6 : 5) + (showKeyLegend ? 1 : 0);
+  void safeCols;
   const popupRows = opts.hasPermission
     ? approvalBodyLines + 4
     : opts.hasSuggestionsOrAt
@@ -1516,8 +1548,11 @@ export function computeResponsiveLayout(
       : 0;
   const attachRows = opts.hasAttachments ? (opts.hasImageAttachments ? 4 : 2) : 0;
   const hudRows = opts.hasHud ? 2 : 0;
-  const queuedRows = opts.queuedCount ? Math.min(opts.queuedCount * 2, 4) : 0;
-  const reserved = Math.min(safeRows - 4, baseDock + popupRows + attachRows + hudRows + queuedRows);
+  const planRows = opts.hasPinnedPlan
+    ? (opts.pinnedPlanExpanded ? Math.min(8, Math.max(4, Math.floor(safeRows * 0.2))) : 2)
+    : 0;
+  const queuedRows = opts.queuedCount ? Math.min(opts.queuedCount * 2 + 2, 6) : 0;
+  const reserved = Math.min(safeRows - 4, baseDock + popupRows + attachRows + hudRows + planRows + queuedRows);
   const scrollMaxH = `${Math.max(4, safeRows - reserved)}lines` as const;
 
   return {
@@ -1533,6 +1568,5 @@ export function computeResponsiveLayout(
     dirListMaxLines,
     showKeyLegend,
     compactEmpty,
-    isNarrow,
   };
 }

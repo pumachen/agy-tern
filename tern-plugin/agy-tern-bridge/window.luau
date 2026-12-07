@@ -84,6 +84,31 @@ tern.override("paste", function(cx): boolean?
 		return false
 	end
 
+	local os_name = if tern.runtime then tern.runtime.os else nil
+	if os_name == "windows" then
+		tern.process.run({
+			"powershell.exe",
+			"-STA",
+			"-NoProfile",
+			"-NonInteractive",
+			"-Command",
+			'Add-Type -AssemblyName System.Windows.Forms; if ([System.Windows.Forms.Clipboard]::ContainsImage()) { "IMAGE" } elseif ([System.Windows.Forms.Clipboard]::ContainsText()) { "TEXT" }',
+		}, { timeout_ms = 1200 }, function(res, cb_cx)
+			if not cb_cx then
+				return
+			end
+			if res.status == 0 then
+				local out = string.upper(res.stdout or "")
+				local has_image = string.find(out, "IMAGE", 1, true) ~= nil
+				local has_text = string.find(out, "TEXT", 1, true) ~= nil
+				finish_paste_probe(has_image, has_text, pane_id, cb_cx)
+			else
+				cb_cx:command("paste")
+			end
+		end)
+		return true
+	end
+
 	local wayland = tern.getenv("WAYLAND_DISPLAY")
 	local display = tern.getenv("DISPLAY")
 
@@ -135,20 +160,23 @@ tern.override("paste", function(cx): boolean?
 		return true
 	end
 
-	-- macOS fallback via osascript clipboard inspection.
-	tern.process.run({ "osascript", "-e", "clipboard info" }, { timeout_ms = 1000 }, function(res, cb_cx)
-		if not cb_cx then
-			return
-		end
-		if res.status == 0 then
-			local has_image, has_text = parse_macos_clipboard_info(res.stdout)
-			finish_paste_probe(has_image, has_text, pane_id, cb_cx)
-		else
-			cb_cx:command("paste")
-		end
-	end)
+	if os_name == nil or os_name == "macos" then
+		-- macOS fallback via osascript clipboard inspection.
+		tern.process.run({ "osascript", "-e", "clipboard info" }, { timeout_ms = 1000 }, function(res, cb_cx)
+			if not cb_cx then
+				return
+			end
+			if res.status == 0 then
+				local has_image, has_text = parse_macos_clipboard_info(res.stdout)
+				finish_paste_probe(has_image, has_text, pane_id, cb_cx)
+			else
+				cb_cx:command("paste")
+			end
+		end)
+		return true
+	end
 
-	return true
+	return false
 end)
 
 local function action_available(cx, id: string): boolean
@@ -249,11 +277,11 @@ local function path_basename(path: string?): string
 	if not path or path == "" then
 		return "workspace"
 	end
-	local trimmed = string.gsub(path, "/+$", "")
+	local trimmed = string.gsub(path, "[/\\]+$", "")
 	if trimmed == "" then
 		return "/"
 	end
-	local name = string.match(trimmed, "([^/]+)$")
+	local name = string.match(trimmed, "([^/\\]+)$")
 	return name or trimmed
 end
 
@@ -654,10 +682,11 @@ if tern.carly then
 				call:reply({ ok = false, error = "not a git repository" })
 				return
 			end
-			local top = string.gsub(top_res.stdout, "%s+$", "")
-			local parent = string.match(top, "^(.*)/[^/]+$") or "."
-			local repo = string.match(top, "([^/]+)$") or "repo"
-			local wt_path = parent .. "/" .. repo .. "-wt-" .. slug
+			local top = string.gsub(top_res.stdout, "[%s/\\]+$", "")
+			local sep = if string.find(top, "\\", 1, true) and not string.find(top, "/", 1, true) then "\\" else "/"
+			local parent = string.match(top, "^(.*)[/\\][^/\\]+$") or "."
+			local repo = string.match(top, "([^/\\]+)$") or "repo"
+			local wt_path = parent .. sep .. repo .. "-wt-" .. slug
 			tern.process.run({ "git", "-C", top, "worktree", "add", "-b", branch, wt_path }, { timeout_ms = 15000 }, function(wt_res, _wt_cx)
 				if wt_res.status ~= 0 then
 					call:reply({ ok = false, error = string.gsub(wt_res.stderr, "%s+$", "") })

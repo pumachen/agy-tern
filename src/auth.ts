@@ -1,6 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import type { AuthMethodTerminal } from '@agentclientprotocol/sdk';
 import { terminalLoginProblem, type AgentOptions } from './contracts';
+import { buildSpawnSpec, registerHangupHandler, unregisterHangupHandler } from './platform';
 
 export { terminalLoginProblem };
 
@@ -25,10 +26,12 @@ export async function runTerminalLogin(
 
   let child: ChildProcess;
   try {
-    child = spawn(options.executable ?? 'agy', ['acp', '--sandbox', ...method.args ?? []], {
+    const spec = buildSpawnSpec(options.executable ?? 'agy', ['acp', '--sandbox', ...method.args ?? []]);
+    child = spawn(spec.command, spec.args, {
       cwd: options.cwd,
       stdio: 'inherit',
       detached: processGroup,
+      windowsVerbatimArguments: spec.windowsVerbatimArguments,
     });
   } catch (cause) {
     return { status: 'failed', message: `Could not start official terminal login: ${cause instanceof Error ? cause.message : String(cause)}` };
@@ -78,7 +81,7 @@ export async function runTerminalLogin(
   });
   process.on('SIGINT', onInterrupt);
   process.on('SIGTERM', onTerminate);
-  process.on('SIGHUP', onHangup);
+  registerHangupHandler(onHangup);
   options.signal?.addEventListener('abort', onInterrupt, { once: true });
   if (options.signal?.aborted) onInterrupt();
   try {
@@ -89,7 +92,7 @@ export async function runTerminalLogin(
   } finally {
     process.off('SIGINT', onInterrupt);
     process.off('SIGTERM', onTerminate);
-    process.off('SIGHUP', onHangup);
+    unregisterHangupHandler(onHangup);
     options.signal?.removeEventListener('abort', onInterrupt);
     clearTimeout(terminateTimer);
     clearTimeout(killTimer);

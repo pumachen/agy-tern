@@ -1,0 +1,464 @@
+:root {
+  color-scheme: dark light;
+
+  --font-sans: "Geist", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* Default: Pure Monochrome Clear Water-Bubble Liquid Glass (Zero Blue Tint) */
+  --bg-canvas: #040404;
+  --bg-surface: #0A0A0A;
+  --bg-elevated: #141414;
+  --bg-well: #060606;
+  --bg-glass: rgba(8, 8, 8, 0.42);
+  --bg-code: #060606;
+
+  --text-primary: #F5F5F5;
+  --text-secondary: #A8A8A8;
+  --text-muted: #949494;
+  --text-wordmark: rgba(255, 255, 255, 0.055);
+  --wordmark-hover: rgba(255, 255, 255, 0.14);
+
+  --primary: #1F1F1F;
+  --primary-hover: #2C2C2C;
+  --primary-text: #FFFFFF;
+  --primary-soft: rgba(255, 255, 255, 0.07);
+  --primary-soft-text: #E8E8E8;
+
+  --signal: #E2E2E2;
+  --signal-text: #E2E2E2;
+  --emerald: #86DDA9;
+  --emerald-text: #F5F5F5;
+  --amber: #D4D4D4;
+
+  --border-subtle: rgba(255, 255, 255, 0.10);
+  --border-strong: rgba(255, 255, 255, 0.22);
+  --rim-top: rgba(255, 255, 255, 0.16);
+  --focus-ring: #FFFFFF;
+  --backdrop-scrim: rgba(0, 0, 0, 0.84);
+  --selection-bg: #E5E5E5;
+  --selection-text: #050505;
+
+  --mesh-canvas:
+    radial-gradient(60% 48% at 20% 10%, rgba(255, 255, 255, 0.032), transparent 72%),
+    radial-gradient(54% 44% at 82% 86%, rgba(255, 255, 255, 0.022), transparent 72%);
+  --silk-stroke: rgba(255, 255, 255, 0.055);
+
+  /* Monochrome Smoked Protocol Band */
+  --bg-band: rgba(4, 4, 4, 0.45);
+  --bg-band-surface: #0B0B0B;
+  --bg-band-well: rgba(4, 4, 4, 0.48);
+  --band-text: #F5F5F5;
+  --band-secondary: #A8A8A8;
+  --band-accent: #E2E2E2;
+  --band-emerald: rgba(255, 255, 255, 0.42);
+  --band-border: rgba(255, 255, 255, 0.12);
+  --band-border-active: rgba(255, 255, 255, 0.42);
+  --mesh-band:
+    radial-gradient(64% 66% at 22% 4%, rgba(255, 255, 255, 0.035), transparent 70%),
+    radial-gradient(56% 54% at 82% 94%, rgba(255, 255, 255, 0.02), transparent 72%);
+
+  /* Colorless Clear Bubble Refraction & Meniscus Rim System */
+  --lg-blur-header: blur(14px) brightness(1.06) contrast(1.04);
+  --lg-blur-card: blur(10px) brightness(1.08) contrast(1.05);
+  --lg-blur-btn: blur(8px) brightness(1.10) contrast(1.06);
+  --lg-blur-chip: blur(8px) brightness(1.08) contrast(1.04);
+  --lg-rim-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+
+  --lg-header-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.05) 0%, rgba(6, 6, 6, 0.42) 100%);
+  --lg-header-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.12) inset,
+    0 10px 28px -18px rgba(0, 0, 0, 0.78);
+  --lg-nav-hover: rgba(255, 255, 255, 0.075);
+
+  --lg-surface: linear-gradient(180deg, rgba(255, 255, 255, 0.065) 0%, rgba(255, 255, 255, 0.012) 24%, rgba(8, 8, 8, 0.28) 58%, rgba(255, 255, 255, 0.045) 100%);
+  --lg-surface-thin: linear-gradient(180deg, rgba(255, 255, 255, 0.05) 0%, rgba(8, 8, 8, 0.22) 56%, rgba(255, 255, 255, 0.03) 100%);
+  --lg-surface-active: radial-gradient(120% 110% at 50% 0%, rgba(255, 255, 255, 0.13) 0%, rgba(255, 255, 255, 0.03) 50%, rgba(12, 12, 12, 0.30) 84%, rgba(255, 255, 255, 0.075) 100%);
+  --lg-header-tint: linear-gradient(180deg, rgba(255, 255, 255, 0.045) 0%, rgba(8, 8, 8, 0.18) 100%);
+  --lg-well: linear-gradient(180deg, rgba(0, 0, 0, 0.44) 0%, rgba(14, 14, 14, 0.24) 100%);
+  --lg-dialog-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.07) 0%, rgba(10, 10, 10, 0.86) 35%, rgba(6, 6, 6, 0.92) 100%);
+
+  --lg-band-surface: linear-gradient(180deg, rgba(255, 255, 255, 0.055) 0%, rgba(255, 255, 255, 0.01) 24%, rgba(6, 6, 6, 0.32) 58%, rgba(255, 255, 255, 0.038) 100%);
+  --lg-band-node: radial-gradient(120% 100% at 50% 0%, rgba(255, 255, 255, 0.09) 0%, rgba(255, 255, 255, 0.015) 48%, rgba(8, 8, 8, 0.28) 84%, rgba(255, 255, 255, 0.05) 100%);
+  --lg-band-node-hover: radial-gradient(120% 100% at 50% 0%, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0.035) 50%, rgba(12, 12, 12, 0.32) 84%, rgba(255, 255, 255, 0.08) 100%);
+  --lg-band-node-active: radial-gradient(120% 110% at 50% 0%, rgba(255, 255, 255, 0.17) 0%, rgba(255, 255, 255, 0.045) 50%, rgba(14, 14, 14, 0.34) 84%, rgba(255, 255, 255, 0.10) 100%);
+  --lg-band-well: linear-gradient(180deg, rgba(0, 0, 0, 0.46) 0%, rgba(12, 12, 12, 0.26) 100%);
+
+  --lg-btn-bg: radial-gradient(120% 100% at 50% 0%, rgba(255, 255, 255, 0.11) 0%, rgba(255, 255, 255, 0.02) 46%, rgba(10, 10, 10, 0.26) 84%, rgba(255, 255, 255, 0.07) 100%);
+  --lg-btn-hover: radial-gradient(120% 100% at 50% 0%, rgba(255, 255, 255, 0.16) 0%, rgba(255, 255, 255, 0.04) 48%, rgba(14, 14, 14, 0.30) 84%, rgba(255, 255, 255, 0.10) 100%);
+  --lg-btn-primary-bg: radial-gradient(120% 110% at 50% 0%, rgba(255, 255, 255, 0.18) 0%, rgba(255, 255, 255, 0.05) 48%, rgba(16, 16, 16, 0.34) 84%, rgba(255, 255, 255, 0.11) 100%);
+  --lg-btn-primary-hover: radial-gradient(120% 110% at 50% 0%, rgba(255, 255, 255, 0.24) 0%, rgba(255, 255, 255, 0.08) 50%, rgba(20, 20, 20, 0.38) 84%, rgba(255, 255, 255, 0.14) 100%);
+  --lg-btn-emerald-bg: radial-gradient(120% 110% at 50% 0%, rgba(255, 255, 255, 0.22) 0%, rgba(255, 255, 255, 0.07) 50%, rgba(20, 20, 20, 0.36) 86%, rgba(255, 255, 255, 0.13) 100%);
+  --lg-btn-emerald-hover: radial-gradient(120% 110% at 50% 0%, rgba(255, 255, 255, 0.27) 0%, rgba(255, 255, 255, 0.10) 50%, rgba(24, 24, 24, 0.40) 86%, rgba(255, 255, 255, 0.16) 100%);
+  --lg-pill-active: radial-gradient(120% 110% at 50% 0%, rgba(255, 255, 255, 0.15) 0%, rgba(255, 255, 255, 0.03) 50%, rgba(12, 12, 12, 0.28) 85%, rgba(255, 255, 255, 0.085) 100%);
+  --lg-badge-bg: radial-gradient(120% 100% at 50% 0%, rgba(255, 255, 255, 0.11) 0%, rgba(255, 255, 255, 0.03) 65%, rgba(255, 255, 255, 0.07) 100%);
+
+  --lg-border: rgba(255, 255, 255, 0.14);
+  --lg-border-strong: rgba(255, 255, 255, 0.28);
+  --lg-rim-gradient: linear-gradient(145deg, rgba(255, 255, 255, 0.36) 0%, rgba(255, 255, 255, 0.09) 28%, rgba(255, 255, 255, 0.04) 56%, rgba(255, 255, 255, 0.24) 100%);
+  --lg-rim-btn-gradient: linear-gradient(145deg, rgba(255, 255, 255, 0.44) 0%, rgba(255, 255, 255, 0.11) 32%, rgba(255, 255, 255, 0.05) 62%, rgba(255, 255, 255, 0.30) 100%);
+  --lg-rim-primary-gradient: linear-gradient(145deg, rgba(255, 255, 255, 0.56) 0%, rgba(255, 255, 255, 0.16) 34%, rgba(255, 255, 255, 0.07) 64%, rgba(255, 255, 255, 0.36) 100%);
+
+  --lg-shadow-card:
+    0 1px 1px rgba(255, 255, 255, 0.26) inset,
+    0 -1px 2px rgba(255, 255, 255, 0.14) inset,
+    0 0 18px rgba(255, 255, 255, 0.06) inset,
+    0 18px 44px -18px rgba(0, 0, 0, 0.84);
+  --lg-shadow-stage:
+    0 1px 1.5px rgba(255, 255, 255, 0.28) inset,
+    0 -1.5px 2.5px rgba(255, 255, 255, 0.15) inset,
+    0 0 22px rgba(255, 255, 255, 0.065) inset,
+    0 28px 72px -20px rgba(0, 0, 0, 0.90);
+  --lg-shadow-btn:
+    0 1px 1.5px rgba(255, 255, 255, 0.32) inset,
+    0 -1.5px 2.5px rgba(255, 255, 255, 0.15) inset,
+    0 0 14px rgba(255, 255, 255, 0.08) inset,
+    0 8px 20px -10px rgba(0, 0, 0, 0.72);
+  --lg-shadow-btn-hover:
+    0 1.5px 2px rgba(255, 255, 255, 0.40) inset,
+    0 -1.5px 3px rgba(255, 255, 255, 0.20) inset,
+    0 0 18px rgba(255, 255, 255, 0.11) inset,
+    0 10px 24px -10px rgba(0, 0, 0, 0.78);
+  --lg-shadow-btn-primary:
+    0 1.5px 2px rgba(255, 255, 255, 0.40) inset,
+    0 -1.5px 3px rgba(255, 255, 255, 0.19) inset,
+    0 0 16px rgba(255, 255, 255, 0.11) inset,
+    0 10px 24px -10px rgba(0, 0, 0, 0.78);
+  --lg-shadow-btn-primary-hover:
+    0 1.5px 2.5px rgba(255, 255, 255, 0.48) inset,
+    0 -2px 3.5px rgba(255, 255, 255, 0.24) inset,
+    0 0 20px rgba(255, 255, 255, 0.14) inset,
+    0 12px 28px -10px rgba(0, 0, 0, 0.84);
+  --lg-shadow-well:
+    0 2px 10px rgba(0, 0, 0, 0.56) inset,
+    0 1px 0 rgba(255, 255, 255, 0.08);
+  --lg-shadow-pill:
+    0 1px 1px rgba(255, 255, 255, 0.24) inset,
+    0 -1px 1.5px rgba(255, 255, 255, 0.10) inset,
+    0 0 10px rgba(255, 255, 255, 0.06) inset;
+  --lg-shadow-keycap-hover:
+    0 1px 1px rgba(255, 255, 255, 0.26) inset,
+    0 4px 12px -4px rgba(0, 0, 0, 0.72);
+
+  --lg-overlay-btn-bg: radial-gradient(120% 100% at 50% 0%, rgba(255, 255, 255, 0.16) 0%, rgba(10, 10, 10, 0.62) 72%, rgba(255, 255, 255, 0.08) 100%);
+  --lg-overlay-btn-hover: radial-gradient(120% 100% at 50% 0%, rgba(255, 255, 255, 0.24) 0%, rgba(16, 16, 16, 0.78) 72%, rgba(255, 255, 255, 0.12) 100%);
+  --lg-overlay-btn-border: rgba(255, 255, 255, 0.22);
+  --lg-overlay-btn-text: #F5F5F5;
+  --scroll-progress-bg: linear-gradient(90deg, rgba(255, 255, 255, 0.16) 0%, rgba(255, 255, 255, 0.72) 100%);
+
+  --cursor-aura: rgba(255, 255, 255, 0.06);
+  --spotlight-color: rgba(255, 255, 255, 0.04);
+  --spotlight-btn-color: rgba(255, 255, 255, 0.07);
+  --spotlight-size: 360px;
+  --spotlight-btn-size: 160px;
+
+  --shadow-raised: var(--lg-shadow-card);
+  --shadow-stage: var(--lg-shadow-stage);
+  --shadow-primary-btn: var(--lg-shadow-btn-primary);
+  --shadow-well: var(--lg-shadow-well);
+
+  --blur-glass: var(--lg-blur-header);
+  --blur-reveal: blur(6px);
+  --blur-none: blur(0px);
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+  --space-16: 64px;
+  --space-20: 80px;
+  --space-24: 96px;
+  --space-hero-top: 108px;
+  --space-hero-bottom: 184px;
+
+  --text-xs: 0.75rem;
+  --text-cmd: 0.8125rem;
+  --text-sm: 0.875rem;
+  --text-base: 1rem;
+  --text-lg: 1.125rem;
+  --text-xl: 1.375rem;
+  --text-2xl: clamp(1.75rem, 3.2vw, 2.5rem);
+  --text-display: clamp(2.5rem, 5.8vw, 4.35rem);
+  --text-wordmark-size: clamp(4.25rem, 17vw, 13.25rem);
+
+  --radius-sm: 8px;
+  --radius-md: 14px;
+  --radius-lg: 20px;
+  --radius-pill: 9999px;
+
+  --border-hairline: 1px;
+  --border-focus: 2px;
+  --offset-focus: 2px;
+  --offset-zero: 0px;
+  --offset-skip-hidden: -120px;
+  --offset-reveal-y: 16px;
+  --offset-hover-lift: -2px;
+  --offset-wordmark-lift: -4px;
+  --offset-press: 1px;
+  --scale-press: 0.985;
+
+  /* Kinetic Typography Tokens */
+  --offset-wave-0: -4px;
+  --offset-wave-1: -2px;
+  --offset-wave-2: -1px;
+  --scale-wave-y0: 1.13;
+  --scale-wave-x0: 0.95;
+  --scale-wave-y1: 1.06;
+  --scale-wave-y2: 1.02;
+  --scale-text-stretch: 1.045;
+  --rot-theme-hover: 20deg;
+  --rot-wordmark-hover: -2deg;
+  --perspective-brand: 280px;
+  --perspective-stage: 1400px;
+
+  /* Scroll Choreography & Optical Video Stage Tokens */
+  --measure-cinema: 1280px;
+  --size-progress-h: 2px;
+  --offset-hero-out-y: -28px;
+  --offset-film-y: 44px;
+  --offset-film-y-mobile: 24px;
+  --offset-film-exit-y: 18px;
+  --rot-film-x: 4deg;
+  --radius-film-end: 20px;
+  --radius-film-delta: 12px;
+  --radius-film-delta-mobile: 6px;
+  --offset-stage-y: 28px;
+  --offset-mask-y: 24px;
+  --offset-slide-x: -16px;
+  --offset-swap-y: 6px;
+  --offset-wordmark-y: 28px;
+  --scale-film-delta-mobile: 0.08;
+  --scale-film-delta-desktop: 0.16;
+  --scale-film-exit-delta: 0.035;
+  --scale-film-video-delta: 0.06;
+  --scale-rise-delta: 0.04;
+  --scale-hero-out-delta: 0.03;
+  --scale-wordmark-delta: 0.04;
+  --scale-pipe-enter: 0.97;
+
+  --size-target: 44px;
+  --size-icon: 18px;
+  --size-lockup: 22px;
+  --size-lockup-sm: 17px;
+  --size-diagram-stroke: 1.5px;
+  --size-stage-min-h: 440px;
+  --size-scrollbar: 10px;
+  --aspect-video: 16 / 9;
+
+  --measure-container: 1160px;
+  --measure-rail: 1000px;
+  --measure-prose: 58ch;
+  --measure-heading: 18ch;
+  --max-dialog-w: 1180px;
+  --max-dialog-h: 82vh;
+
+  --dur-none: 0ms;
+  --dur-stagger: 14ms;
+  --dur-stagger-spin: 22ms;
+  --dur-stagger-hero: 65ms;
+  --dur-stagger-item: 55ms;
+  --dur-stagger-pipe: 85ms;
+  --dur-fast: 160ms;
+  --dur-swap: 220ms;
+  --dur-base: 260ms;
+  --dur-slow: 420ms;
+  --dur-wire: 440ms;
+  --dur-glide: 560ms;
+  --dur-reveal: 640ms;
+  --dur-mask: 700ms;
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-spring: cubic-bezier(0.2, 0.85, 0.25, 1);
+  --ease-expo: cubic-bezier(0.16, 1, 0.3, 1);
+
+  --particle-1: #FFFFFF;
+  --particle-2: #C8C8C8;
+  --particle-3: #9A9A9A;
+  --particle-4: #707070;
+  --particle-5: #E0E0E0;
+}
+
+:root[data-theme="light"] {
+  --bg-canvas: #F4F4F4;
+  --bg-surface: #FFFFFF;
+  --bg-elevated: #EAEAEA;
+  --bg-well: #E5E5E5;
+  --bg-glass: rgba(250, 250, 250, 0.66);
+  --bg-code: #EAEAEA;
+
+  --text-primary: #121212;
+  --text-secondary: #4D4D4D;
+  --text-muted: #5C5C5C;
+  --text-wordmark: rgba(0, 0, 0, 0.06);
+  --wordmark-hover: rgba(0, 0, 0, 0.14);
+
+  --primary: #141414;
+  --primary-hover: #262626;
+  --primary-text: #FFFFFF;
+  --primary-soft: rgba(0, 0, 0, 0.07);
+  --primary-soft-text: #1F1F1F;
+
+  --signal: #262626;
+  --signal-text: #262626;
+  --emerald: #186642;
+  --emerald-text: #FFFFFF;
+  --amber: #5C5C5C;
+
+  --border-subtle: rgba(0, 0, 0, 0.10);
+  --border-strong: rgba(0, 0, 0, 0.22);
+  --rim-top: rgba(255, 255, 255, 0.96);
+  --focus-ring: #121212;
+  --backdrop-scrim: rgba(18, 18, 18, 0.68);
+  --selection-bg: #141414;
+  --selection-text: #FFFFFF;
+
+  --mesh-canvas:
+    radial-gradient(58% 46% at 14% 8%, rgba(0, 0, 0, 0.032), transparent 72%),
+    radial-gradient(52% 40% at 86% 84%, rgba(0, 0, 0, 0.025), transparent 72%);
+  --silk-stroke: rgba(0, 0, 0, 0.048);
+
+  --bg-band: #0A0A0A;
+  --bg-band-surface: #121212;
+  --bg-band-well: rgba(6, 6, 6, 0.56);
+  --band-text: #F5F5F5;
+  --band-secondary: #A8A8A8;
+  --band-accent: #E2E2E2;
+  --band-emerald: rgba(255, 255, 255, 0.42);
+  --band-border: rgba(255, 255, 255, 0.14);
+  --band-border-active: rgba(255, 255, 255, 0.42);
+  --mesh-band:
+    radial-gradient(64% 66% at 22% 4%, rgba(255, 255, 255, 0.035), transparent 70%),
+    radial-gradient(56% 54% at 82% 94%, rgba(255, 255, 255, 0.02), transparent 72%);
+
+  --lg-header-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.72) 0%, rgba(244, 244, 244, 0.56) 100%);
+  --lg-header-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.94) inset,
+    0 10px 28px -16px rgba(0, 0, 0, 0.14);
+  --lg-nav-hover: rgba(0, 0, 0, 0.055);
+
+  --lg-surface: linear-gradient(160deg, rgba(255, 255, 255, 0.74) 0%, rgba(255, 255, 255, 0.52) 55%, rgba(240, 240, 240, 0.60) 100%);
+  --lg-surface-thin: linear-gradient(160deg, rgba(255, 255, 255, 0.64) 0%, rgba(255, 255, 255, 0.42) 55%, rgba(238, 238, 238, 0.48) 100%);
+  --lg-surface-active: linear-gradient(160deg, rgba(255, 255, 255, 0.90) 0%, rgba(242, 242, 242, 0.76) 60%, rgba(235, 235, 235, 0.80) 100%);
+  --lg-header-tint: linear-gradient(180deg, rgba(255, 255, 255, 0.60) 0%, rgba(240, 240, 240, 0.34) 100%);
+  --lg-well: linear-gradient(180deg, rgba(226, 226, 226, 0.66) 0%, rgba(238, 238, 238, 0.50) 100%);
+  --lg-dialog-bg: linear-gradient(160deg, rgba(255, 255, 255, 0.94) 0%, rgba(246, 246, 246, 0.88) 100%);
+
+  --lg-btn-bg: linear-gradient(165deg, rgba(255, 255, 255, 0.84) 0%, rgba(255, 255, 255, 0.56) 52%, rgba(234, 234, 234, 0.60) 100%);
+  --lg-btn-hover: linear-gradient(165deg, rgba(255, 255, 255, 0.95) 0%, rgba(255, 255, 255, 0.72) 55%, rgba(242, 242, 242, 0.76) 100%);
+  --lg-btn-primary-bg: linear-gradient(165deg, rgba(44, 44, 44, 0.84) 0%, rgba(20, 20, 20, 0.86) 55%, rgba(10, 10, 10, 0.90) 100%);
+  --lg-btn-primary-hover: linear-gradient(165deg, rgba(36, 36, 36, 0.90) 0%, rgba(16, 16, 16, 0.92) 55%, rgba(6, 6, 6, 0.95) 100%);
+  --lg-btn-emerald-bg: linear-gradient(165deg, rgba(48, 48, 48, 0.86) 0%, rgba(24, 24, 24, 0.88) 60%, rgba(12, 12, 12, 0.92) 100%);
+  --lg-btn-emerald-hover: linear-gradient(165deg, rgba(58, 58, 58, 0.90) 0%, rgba(28, 28, 28, 0.92) 60%, rgba(16, 16, 16, 0.95) 100%);
+  --lg-pill-active: linear-gradient(165deg, rgba(255, 255, 255, 0.94) 0%, rgba(255, 255, 255, 0.76) 100%);
+  --lg-badge-bg: linear-gradient(165deg, rgba(0, 0, 0, 0.09) 0%, rgba(0, 0, 0, 0.04) 100%);
+
+  --lg-border: rgba(0, 0, 0, 0.10);
+  --lg-border-strong: rgba(0, 0, 0, 0.20);
+  --lg-rim-gradient: linear-gradient(135deg, rgba(255, 255, 255, 0.94) 0%, rgba(255, 255, 255, 0.42) 40%, rgba(0, 0, 0, 0.05) 75%, rgba(255, 255, 255, 0.68) 100%);
+  --lg-rim-btn-gradient: linear-gradient(135deg, rgba(255, 255, 255, 0.98) 0%, rgba(255, 255, 255, 0.50) 42%, rgba(0, 0, 0, 0.07) 76%, rgba(255, 255, 255, 0.76) 100%);
+  --lg-rim-primary-gradient: linear-gradient(135deg, rgba(255, 255, 255, 0.40) 0%, rgba(255, 255, 255, 0.12) 45%, rgba(255, 255, 255, 0.24) 100%);
+
+  --lg-shadow-card:
+    0 1.5px 0 rgba(255, 255, 255, 0.96) inset,
+    0 -1px 0 rgba(0, 0, 0, 0.04) inset,
+    0 16px 40px -16px rgba(0, 0, 0, 0.12);
+  --lg-shadow-stage:
+    0 1.5px 0 rgba(255, 255, 255, 0.96) inset,
+    0 -1px 0 rgba(0, 0, 0, 0.05) inset,
+    0 28px 68px -20px rgba(0, 0, 0, 0.16);
+  --lg-shadow-btn:
+    0 1.5px 0 rgba(255, 255, 255, 0.96) inset,
+    0 -1px 0 rgba(0, 0, 0, 0.05) inset,
+    0 6px 16px -8px rgba(0, 0, 0, 0.14);
+  --lg-shadow-btn-hover:
+    0 1.5px 0 rgba(255, 255, 255, 1) inset,
+    0 -1px 0 rgba(0, 0, 0, 0.06) inset,
+    0 10px 22px -10px rgba(0, 0, 0, 0.18);
+  --lg-shadow-btn-primary:
+    0 1px 0 rgba(255, 255, 255, 0.24) inset,
+    0 -1px 0 rgba(0, 0, 0, 0.28) inset,
+    0 8px 20px -8px rgba(0, 0, 0, 0.30);
+  --lg-shadow-btn-primary-hover:
+    0 1px 0 rgba(255, 255, 255, 0.32) inset,
+    0 -1px 0 rgba(0, 0, 0, 0.24) inset,
+    0 12px 26px -8px rgba(0, 0, 0, 0.36);
+  --lg-shadow-well:
+    0 1px 4px rgba(0, 0, 0, 0.07) inset,
+    0 1px 0 rgba(255, 255, 255, 0.70);
+  --lg-shadow-pill:
+    0 1px 0 rgba(255, 255, 255, 0.94) inset,
+    0 4px 12px -4px rgba(0, 0, 0, 0.10);
+  --lg-shadow-keycap-hover:
+    0 1.5px 0 rgba(255, 255, 255, 1) inset,
+    0 4px 12px -4px rgba(0, 0, 0, 0.16);
+
+  --scroll-progress-bg: linear-gradient(90deg, rgba(18, 18, 18, 0.18) 0%, rgba(18, 18, 18, 0.75) 100%);
+
+  --cursor-aura: rgba(0, 0, 0, 0.055);
+  --spotlight-color: rgba(255, 255, 255, 0.22);
+  --spotlight-btn-color: rgba(255, 255, 255, 0.16);
+
+  --particle-1: #1A1A1A;
+  --particle-2: #4A4A4A;
+  --particle-3: #737373;
+  --particle-4: #999999;
+  --particle-5: #333333;
+}
+
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  :root {
+    --bg-glass: #0A0A0A;
+    --bg-band: #060606;
+    --lg-blur-header: none;
+    --lg-blur-card: none;
+    --lg-blur-btn: none;
+    --lg-blur-chip: none;
+    --lg-header-bg: linear-gradient(var(--bg-surface), var(--bg-surface));
+    --lg-surface: linear-gradient(var(--bg-surface), var(--bg-surface));
+    --lg-surface-thin: linear-gradient(var(--bg-surface), var(--bg-surface));
+    --lg-surface-active: linear-gradient(var(--bg-elevated), var(--bg-elevated));
+    --lg-header-tint: linear-gradient(var(--bg-elevated), var(--bg-elevated));
+    --lg-well: linear-gradient(var(--bg-well), var(--bg-well));
+    --lg-dialog-bg: linear-gradient(var(--bg-surface), var(--bg-surface));
+    --lg-band-surface: linear-gradient(var(--bg-band-surface), var(--bg-band-surface));
+    --lg-band-node: linear-gradient(var(--bg-band), var(--bg-band));
+    --lg-band-node-hover: linear-gradient(var(--bg-band-surface), var(--bg-band-surface));
+    --lg-band-node-active: linear-gradient(var(--bg-band-surface), var(--bg-band-surface));
+    --lg-band-well: linear-gradient(var(--bg-band), var(--bg-band));
+    --lg-btn-bg: linear-gradient(var(--bg-elevated), var(--bg-elevated));
+    --lg-btn-hover: linear-gradient(var(--bg-elevated), var(--bg-elevated));
+    --lg-btn-primary-bg: linear-gradient(var(--primary), var(--primary));
+    --lg-btn-primary-hover: linear-gradient(var(--primary-hover), var(--primary-hover));
+    --lg-btn-emerald-bg: linear-gradient(#262626, #262626);
+    --lg-btn-emerald-hover: linear-gradient(#333333, #333333);
+    --lg-pill-active: linear-gradient(var(--bg-elevated), var(--bg-elevated));
+    --lg-border: var(--border-strong);
+    --lg-overlay-btn-bg: linear-gradient(#0A0A0A, #0A0A0A);
+    --lg-overlay-btn-hover: linear-gradient(#1F1F1F, #1F1F1F);
+  }
+
+  :root[data-theme="light"] {
+    --bg-glass: #FFFFFF;
+    --bg-band: #0A0A0A;
+    --lg-header-bg: linear-gradient(var(--bg-surface), var(--bg-surface));
+    --lg-surface: linear-gradient(var(--bg-surface), var(--bg-surface));
+    --lg-surface-thin: linear-gradient(var(--bg-surface), var(--bg-surface));
+    --lg-surface-active: linear-gradient(var(--bg-elevated), var(--bg-elevated));
+    --lg-header-tint: linear-gradient(var(--bg-elevated), var(--bg-elevated));
+    --lg-well: linear-gradient(var(--bg-well), var(--bg-well));
+    --lg-dialog-bg: linear-gradient(var(--bg-surface), var(--bg-surface));
+    --lg-btn-bg: linear-gradient(var(--bg-surface), var(--bg-surface));
+    --lg-btn-hover: linear-gradient(var(--bg-elevated), var(--bg-elevated));
+    --lg-btn-primary-bg: linear-gradient(var(--primary), var(--primary));
+    --lg-btn-primary-hover: linear-gradient(var(--primary-hover), var(--primary-hover));
+    --lg-btn-emerald-bg: linear-gradient(var(--primary), var(--primary));
+    --lg-btn-emerald-hover: linear-gradient(var(--primary-hover), var(--primary-hover));
+    --lg-pill-active: linear-gradient(var(--bg-surface), var(--bg-surface));
+    --lg-border: var(--border-strong);
+    --lg-overlay-btn-bg: linear-gradient(#0A0A0A, #0A0A0A);
+    --lg-overlay-btn-hover: linear-gradient(#1F1F1F, #1F1F1F);
+  }
+}

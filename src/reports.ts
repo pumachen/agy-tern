@@ -1,6 +1,7 @@
 import { execFile, spawn } from 'node:child_process';
 import { promisify, stripVTControlCharacters } from 'node:util';
 import type { AgentOptions } from './contracts';
+import { buildSpawnSpec } from './platform';
 
 export type OfficialReport = 'usage' | 'credits' | 'changelog';
 const execute = promisify(execFile);
@@ -42,10 +43,12 @@ async function detectDirectSubcommands(executable: string, cwd: string, signal?:
       signal?.removeEventListener('abort', onAbort);
       resolve(set);
     };
-    const child = spawn(executable, ['help'], {
+    const spec = buildSpawnSpec(executable, ['help']);
+    const child = spawn(spec.command, spec.args, {
       cwd,
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
+      windowsVerbatimArguments: spec.windowsVerbatimArguments,
     });
     let output = '';
     const onAbort = (): void => {
@@ -90,13 +93,15 @@ export async function readOfficialReport(options: AgentOptions, command: Officia
     const directSubcommands = await detectDirectSubcommands(executable, options.cwd, combinedSignal);
     if (directSubcommands.has(command)) {
       try {
-        const { stdout } = await execute(executable, [command], {
+        const directSpec = buildSpawnSpec(executable, [command]);
+        const { stdout } = await execute(directSpec.command, directSpec.args, {
           cwd: options.cwd,
           signal: combinedSignal,
           timeout: 15_000,
           maxBuffer: 1_048_576,
           encoding: 'utf8',
           windowsHide: true,
+          ...(directSpec.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
         });
         const directText = stripVTControlCharacters(stdout).trim();
         if (directText) return directText;
@@ -107,16 +112,18 @@ export async function readOfficialReport(options: AgentOptions, command: Officia
     }
   }
 
-  const { stdout } = await execute(executable, [
+  const printSpec = buildSpawnSpec(executable, [
     '--print', `/${command}`, '--output-format', 'text',
     '--disable-slash-commands=false', '--sandbox', '--print-timeout', '20s',
-  ], {
+  ]);
+  const { stdout } = await execute(printSpec.command, printSpec.args, {
     cwd: options.cwd,
     signal: combinedSignal,
     timeout: 25_000,
     maxBuffer: 1_048_576,
     encoding: 'utf8',
     windowsHide: true,
+    ...(printSpec.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
   });
   const text = stripVTControlCharacters(stdout).trim();
   if (!text) throw new Error(`Official agy /${command} returned no report.`);

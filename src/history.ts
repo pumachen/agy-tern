@@ -1,9 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { chmod, mkdir, open, readdir, readFile, rename, rm, stat } from 'node:fs/promises';
+import { mkdir, open, readdir, readFile, rename, rm, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { isAbsolute, join, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import type { ToolCallUpdate } from '@agentclientprotocol/sdk';
 import type { TranscriptEntry } from './model';
+import { chmodBestEffort, defaultAgyTernStateDir } from './platform';
 
 const MAX_STORE_ENTRIES = 100;
 const MAX_STORE_FILES = 30;
@@ -29,12 +30,7 @@ export function selectRicherTranscript(
 }
 
 function defaultPromptHistoryDir(): string {
-  const xdgState = process.env.XDG_STATE_HOME;
-  return join(
-    xdgState && isAbsolute(xdgState) ? xdgState : join(homedir(), '.local', 'state'),
-    'agy-tern',
-    'prompt-history',
-  );
+  return join(defaultAgyTernStateDir(), 'prompt-history');
 }
 
 /** Persistent per-workspace prompt history under `$XDG_STATE_HOME/agy-tern/prompt-history` (`0700`/`0600`). */
@@ -71,11 +67,11 @@ export class PromptHistoryStore {
 
   private async writePrompts(sliced: string[]): Promise<string[]> {
     await mkdir(this.directory, { recursive: true, mode: 0o700 });
-    await chmod(this.directory, 0o700);
+    await chmodBestEffort(this.directory, 0o700);
     const temporary = join(this.directory, `${randomUUID()}.tmp`);
     const file = await open(temporary, 'wx', 0o600);
     try {
-      await file.chmod(0o600);
+      if (process.platform !== 'win32') await file.chmod(0o600);
       await file.writeFile(JSON.stringify({ version: 1, updatedAt: Date.now(), prompts: sliced }), 'utf8');
     } finally {
       await file.close();
@@ -126,12 +122,7 @@ function sanitizeEntryForDisk(entry: TranscriptEntry): TranscriptEntry | undefin
 }
 
 function defaultStateDir(): string {
-  const xdgState = process.env.XDG_STATE_HOME;
-  return join(
-    xdgState && isAbsolute(xdgState) ? xdgState : join(homedir(), '.local', 'state'),
-    'agy-tern',
-    'transcripts',
-  );
+  return join(defaultAgyTernStateDir(), 'transcripts');
 }
 
 /** Local UI transcript snapshot store under `$XDG_STATE_HOME/agy-tern/transcripts` (`0700`/`0600`). */
@@ -196,11 +187,11 @@ export class TranscriptStore {
       });
 
       await mkdir(this.directory, { recursive: true, mode: 0o700 });
-      await chmod(this.directory, 0o700);
+      await chmodBestEffort(this.directory, 0o700);
       const temporary = join(this.directory, `${randomUUID()}.tmp`);
       const file = await open(temporary, 'wx', 0o600);
       try {
-        await file.chmod(0o600);
+        if (process.platform !== 'win32') await file.chmod(0o600);
         await file.writeFile(payload, 'utf8');
       } finally {
         await file.close();

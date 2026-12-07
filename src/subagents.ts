@@ -16,11 +16,19 @@ export interface SubagentCardInfo {
 const SUBAGENT_TOOL_NAMES = new Set([
   'invoke_subagent',
   'spawn_subagent',
+  'define_subagent',
+  'manage_subagents',
+  'send_message',
   'subagent',
   'agent',
   'swarm',
   'run_workflow',
+  'schedule',
 ]);
+
+function matchesToolSuffix(text: string, toolName: string): boolean {
+  return text === toolName || text.endsWith(`:${toolName}`) || text.endsWith(`.${toolName}`);
+}
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -44,31 +52,38 @@ function mapToolStatusToAgentStatus(status: ToolStep['call']['status']): AgentSt
   return 'pending';
 }
 
-/** Detect whether an ACP tool step represents a subagent or swarm worker invocation. */
+/** Detect whether an ACP tool step represents a subagent, workflow, schedule, or swarm invocation. */
 export function parseSubagentToolStep(step: ToolStep): SubagentCardInfo | undefined {
   const rawName = (step.call.name ?? '').trim().toLowerCase();
   const titleLower = (step.call.title ?? '').trim().toLowerCase();
   const input = asRecord(step.call.rawInput);
 
-  const isSubagentTool = SUBAGENT_TOOL_NAMES.has(rawName) ||
-    SUBAGENT_TOOL_NAMES.has(titleLower) ||
-    rawName.endsWith(':invoke_subagent') ||
-    rawName.endsWith('.invoke_subagent') ||
-    titleLower.endsWith(':invoke_subagent') ||
-    titleLower.endsWith('.invoke_subagent') ||
-    ((rawName === 'swarm' || titleLower === 'swarm') && firstText(input, ['action'])?.toLowerCase() === 'add') ||
+  const matchedBase = [...SUBAGENT_TOOL_NAMES].find(tool => matchesToolSuffix(rawName, tool) || matchesToolSuffix(titleLower, tool));
+  const isSubagentTool = Boolean(matchedBase) ||
     titleLower.startsWith('invoke subagent') ||
     titleLower.startsWith('subagent:');
 
   if (!isSubagentTool) return undefined;
-  if (rawName === 'swarm' || titleLower === 'swarm') {
+  const toolKind = matchedBase ?? 'invoke_subagent';
+
+  if (toolKind === 'swarm') {
     const action = firstText(input, ['action'])?.toLowerCase();
     if (action && action !== 'add') return undefined;
   }
 
-  const role = firstText(input, ['Role', 'role', 'name', 'Name', 'worker']);
-  const typeName = firstText(input, ['TypeName', 'typeName', 'agent', 'Agent', 'type']) ?? (rawName === 'swarm' ? 'swarm' : rawName === 'run_workflow' ? 'workflow' : 'subagent');
-  const prompt = firstText(input, ['Prompt', 'prompt', 'brief', 'Brief', 'Description', 'description', 'task']);
+  const role = firstText(input, ['Role', 'role', 'name', 'Name', 'worker', 'Recipient', 'recipient']);
+  const typeName = firstText(input, ['TypeName', 'typeName', 'agent', 'Agent', 'type']) ?? (
+    toolKind === 'swarm' ? 'swarm'
+      : toolKind === 'run_workflow' ? 'workflow'
+      : toolKind === 'schedule' ? 'schedule'
+      : toolKind === 'define_subagent' ? 'define'
+      : toolKind === 'manage_subagents' ? 'manage'
+      : toolKind === 'send_message' ? 'message'
+      : 'subagent'
+  );
+  const prompt = firstText(input, [
+    'Prompt', 'prompt', 'brief', 'Brief', 'Description', 'description', 'task', 'Message', 'message', 'CronExpression',
+  ]);
   const model = firstText(input, ['Model', 'model']);
   const workspaceMode = firstText(input, ['Workspace', 'workspace']);
   const displayName = compactToolHeaderText(role || step.call.title || typeName, 48);
@@ -78,11 +93,12 @@ export function parseSubagentToolStep(step: ToolStep): SubagentCardInfo | undefi
   if (workspaceMode && workspaceMode !== 'inherit') {
     badges.push({ text: workspaceMode, tone: 'info' });
   }
-  if (rawName === 'swarm') {
-    badges.push({ text: 'swarm', tone: 'accent' });
-  } else if (rawName === 'run_workflow') {
-    badges.push({ text: 'workflow', tone: 'accent' });
-  }
+  if (toolKind === 'swarm') badges.push({ text: 'swarm', tone: 'accent' });
+  else if (toolKind === 'run_workflow') badges.push({ text: 'workflow', tone: 'accent' });
+  else if (toolKind === 'schedule') badges.push({ text: 'schedule', tone: 'info' });
+  else if (toolKind === 'define_subagent') badges.push({ text: 'define', tone: 'info' });
+  else if (toolKind === 'manage_subagents') badges.push({ text: 'manage', tone: 'neutral' });
+  else if (toolKind === 'send_message') badges.push({ text: 'message', tone: 'info' });
 
   return {
     name: displayName,
@@ -106,4 +122,47 @@ export function countActiveSubagents(entries: readonly TranscriptEntry[]): numbe
     if (parseSubagentToolStep(entry)) count++;
   }
   return count;
+}
+
+export type TranscriptGroupItem =
+  | { kind: 'single'; entry: TranscriptEntry; index: number }
+  | { kind: 'subagent-group'; id: string; steps: readonly ToolStep[]; indices: readonly number[] };
+
+/** Group consecutive subagent tool launches into compact multi-agent summary groups and hide redundant promoted update_steps noise. */
+export function groupTranscriptEntries(entries: readonly TranscriptEntry[]): TranscriptGroupItem[] {
+  const hasAnyPlan = entries.some(entry => entry.type === 'plan' && entry.entries.length > 0);
+  const out: TranscriptGroupItem[] = [];
+  let pendingSteps: ToolStep[] = [];
+  let pendingIndices: number[] = [];
+
+  const flushPending = (): void => {
+    if (pendingSteps.length === 1) {
+      out.push({ kind: 'single', entry: pendingSteps[0]!, index: pendingIndices[0]! });
+    } else if (pendingSteps.length >= 2) {
+      out.push({
+        kind: 'subagent-group',
+        id: `subgrp:${pendingSteps[0]!.id}`,
+        steps: [...pendingSteps],
+        indices: [...pendingIndices],
+      });
+    }
+    pendingSteps = [];
+    pendingIndices = [];
+  };
+
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i]!;
+    if (entry.type === 'tool' && entry.promotedToPlan && hasAnyPlan) {
+      continue;
+    }
+    if (entry.type === 'tool' && parseSubagentToolStep(entry)) {
+      pendingSteps.push(entry);
+      pendingIndices.push(i);
+      continue;
+    }
+    flushPending();
+    out.push({ kind: 'single', entry, index: i });
+  }
+  flushPending();
+  return out;
 }

@@ -1,15 +1,18 @@
-## Context
+## Why
 
-Why is this change needed? Link any related issue if applicable.
+What user problem does this solve, and why does it belong in `agy-tern`?
 
-## Changes
+## What changed
 
-- Summary of modified modules or behavior
+Describe the change concisely. Link any related issue if applicable.
 
 ## Verification
 
-- [ ] `bun run typecheck` passed
-- [ ] `bun test` passed
-- [ ] `bun run build` passed
-- [ ] Tested interactively inside Tern (for UI/rendering changes)
-- [ ] Confirmed zero credentials, personal paths, transcripts, or emojis introduced
+List the commands and platforms you actually tested. For native Tern UI or landing page changes, attach redacted before/after screenshots or a short recording in this pull request description (never commit review screenshots to the repository).
+
+- [ ] I read `CONTRIBUTING.md` and kept this pull request focused on one concern.
+- [ ] I added or updated tests for behavior that can regress.
+- [ ] I ran `bun run typecheck`, `bun test`, and `bun run build` locally.
+- [ ] I preserved the `agy acp --sandbox` trust boundary with zero local credential storage.
+- [ ] I did not commit screenshots, logs, transcripts, credentials, or emojis.
+- [ ] I understand and take responsibility for every submitted line.

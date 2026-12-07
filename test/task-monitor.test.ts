@@ -10,6 +10,7 @@ import {
   matchLiveProcessToToolStep,
   matchToolStepToLiveProcess,
   parseDescendantPsOutput,
+  parseWindowsProcessJson,
   readTaskLogTail,
 } from '../src/task-monitor';
 
@@ -123,5 +124,33 @@ describe('task-monitor live process tree helpers', () => {
 
     const listed = await listSessionTaskLogs(sessionUuid, 5, appData);
     expect(listed.map(item => item.taskId)).toEqual(['task-9a1b']);
+  });
+
+  test('parses Windows Get-CimInstance JSON trees into descendant MCP and session processes', () => {
+    const nowMs = Date.parse('2026-12-06T10:05:30Z');
+    const json = JSON.stringify([
+      { ProcessId: 100, ParentProcessId: 4, CommandLine: 'agy.exe acp --sandbox', CreationDate: '2026-12-06T10:00:00Z' },
+      { ProcessId: 110, ParentProcessId: 100, CommandLine: 'cmd.exe /c npm run dev', CreationDate: `/Date(${nowMs - 75_000})/` },
+      { ProcessId: 111, ParentProcessId: 110, CommandLine: 'bun.exe run vite', CreationDate: `/Date(${nowMs - 65_000})/` },
+      { ProcessId: 112, ParentProcessId: 100, CommandLine: 'uvx mcp-server-fetch', CreationDate: `/Date(${nowMs - 30_000})/` },
+      {
+        ProcessId: 113,
+        ParentProcessId: 100,
+        CommandLine: 'powershell.exe -Command "@(Get-CimInstance Win32_Process | Select-Object ...) | ConvertTo-Json -Compress"',
+      },
+      { ProcessId: 999, ParentProcessId: 4, CommandLine: 'explorer.exe' },
+    ]);
+
+    const tree = parseWindowsProcessJson(json, 100, nowMs);
+    expect(tree.map(item => item.pid)).toEqual([110, 111, 112]);
+    expect(tree.find(item => item.pid === 110)).toMatchObject({ category: 'session', elapsed: '01:15' });
+    expect(tree.find(item => item.pid === 112)).toMatchObject({ category: 'mcp', elapsed: '00:30' });
+
+    const singleObj = parseWindowsProcessJson(
+      JSON.stringify({ ProcessId: 201, ParentProcessId: 200, CommandLine: 'node.exe worker.js' }),
+      200,
+      nowMs,
+    );
+    expect(singleObj.map(item => item.pid)).toEqual([201]);
   });
 });

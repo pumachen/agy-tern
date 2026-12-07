@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { promisify, stripVTControlCharacters } from 'node:util';
 import type { AgentOptions } from './contracts';
+import { buildSpawnSpec } from './platform';
 
 const execute = promisify(execFile);
 
@@ -73,13 +74,15 @@ function validateExtensionName(kind: string, name: string): string {
 }
 
 async function runCliSubcommand(options: AgentOptions, args: readonly string[], signal?: AbortSignal): Promise<string> {
-  const { stdout } = await execute(options.executable ?? 'agy', args, {
+  const spec = buildSpawnSpec(options.executable ?? 'agy', args);
+  const { stdout } = await execute(spec.command, spec.args, {
     cwd: options.cwd,
     signal: options.signal && signal ? AbortSignal.any([options.signal, signal]) : signal ?? options.signal,
     timeout: 15_000,
     maxBuffer: 1_048_576,
     encoding: 'utf8',
     windowsHide: true,
+    ...(spec.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
   });
   return stripVTControlCharacters(stdout).trim();
 }

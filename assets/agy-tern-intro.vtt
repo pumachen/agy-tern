@@ -1,0 +1,16 @@
+WEBVTT
+
+00:00:00.467 --> 00:00:06.611
+Meet agy-tern. A native Tern frontend for Google's official Antigravity CLI.
+
+00:00:07.733 --> 00:00:15.845
+Every turn renders native controls: a centered composer, live plans, collapsible reasoning, and inline diffs.
+
+00:00:17.800 --> 00:00:25.600
+Approvals and follow-ups appear as keyboard-first modals, with server-issued permission IDs and zero stored credentials.
+
+00:00:26.800 --> 00:00:35.392
+One clean trust boundary bridges Tern to the official agy sandbox over JSON-RPC on macOS, Linux, and Windows 11.
+
+00:00:36.533 --> 00:00:43.973
+Install with a single verified command and automatic Bun setup. Open source under MIT. Try agy-tern today.

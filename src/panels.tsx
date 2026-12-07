@@ -65,12 +65,29 @@ import {
 import type { CommitEntry, CommitHeatmapGrid } from './git-history';
 import type { UsageHeatmapData } from './usage-heatmap';
 import {
+  buildOrchestratorChoices,
+  DEFAULT_ORCHESTRATOR_EXECUTOR,
+  DEFAULT_ORCHESTRATOR_PLANNER,
+  formatOrchestratorModelLabel,
+  isOrchestratorModelId,
+  parseModelLabelAndEffort,
+  type AgyHookEntry,
+  type AgySettingsSnapshot,
+  type AgySkillEntry,
+  type CodeSearchMatch,
+  type OrchestratorSettings,
+  type SessionArtifactEntry,
+} from './agy-settings';
+import {
   filterAgentsList,
+  filterArtifactsList,
   filterCommandsForTab,
   filterFindMatches,
+  filterHooksList,
   filterMcpServers,
   filterPluginsList,
   filterSessionRows,
+  filterSkillsList,
   filterTemplatesList,
   groupSelectConfigOptions,
   normalizeWorkspacePath,
@@ -97,6 +114,7 @@ export type Panel =
   | { kind: 'commands' }
   | { kind: 'settings' }
   | { kind: 'config'; id: string }
+  | { kind: 'orchestrator' }
   | { kind: 'report'; report: OfficialReport }
   | { kind: 'permissions' }
   | { kind: 'sessions' }
@@ -106,13 +124,19 @@ export type Panel =
   | { kind: 'changes' }
   | { kind: 'commits' }
   | { kind: 'find' }
+  | { kind: 'codesearch' }
   | { kind: 'turns' }
   | { kind: 'queue' }
   | { kind: 'tasks' }
   | { kind: 'task-inspect'; toolCallId?: string; pid?: number }
   | { kind: 'mcp' }
   | { kind: 'plugins' }
+  | { kind: 'skills' }
+  | { kind: 'hooks' }
+  | { kind: 'artifacts' }
   | { kind: 'agents' }
+  | { kind: 'add-dir' }
+  | { kind: 'btw'; question: string; answer: string; loading: boolean; error?: string }
   | { kind: 'templates' }
   | { kind: 'template-save' }
   | { kind: 'mcp-add' }
@@ -309,6 +333,23 @@ export interface PanelRenderContext {
   pinnedFiles?: readonly string[];
   onTogglePinFile?(path: string): void;
   turnTelemetry?: readonly TurnTelemetrySample[];
+  agySettings?: AgySettingsSnapshot;
+  onUpdateOrchestratorSettings?(next: OrchestratorSettings, activateOrchestrator?: boolean): void;
+  skillsList?: readonly AgySkillEntry[];
+  onRefreshSkills?(): void;
+  hooksList?: readonly AgyHookEntry[];
+  onRefreshHooks?(): void;
+  artifactsList?: readonly SessionArtifactEntry[];
+  onRefreshArtifacts?(): void;
+  onOpenArtifact?(artifact: SessionArtifactEntry): void;
+  onInspectExternalTextFile?(title: string, filePath: string): void;
+  codeSearchMatches?: readonly CodeSearchMatch[];
+  codeSearchLoading?: boolean;
+  onRunCodeSearch?(query: string): void;
+  onAddExtraDirectory?(dirPath: string): void;
+  onStopBtw?(): void;
+  onInsertBtwAnswer?(text: string): void;
+  onLogoutAgent?(): void;
 }
 
 function renderPrefsPanel(ctx: PanelRenderContext): JSX.Element {
@@ -330,6 +371,7 @@ function renderPrefsPanel(ctx: PanelRenderContext): JSX.Element {
     hasPendingPermissions: ctx.hasPendingPermissions,
     sessionOperation: ctx.sessionOperation,
     updateStatus: ctx.updateStatus,
+    agySettings: ctx.agySettings,
   });
   const focusedRow = resolvePrefsFocusRow(viewData.sections, activePage, ctx.prefsFocus, ctx.panelDraft.text);
 
@@ -382,6 +424,7 @@ function renderPrefsPanel(ctx: PanelRenderContext): JSX.Element {
       'check-updates': () => ctx.onCheckUpdates?.(),
       'open-permissions': () => ctx.onOpenPanel({ kind: 'permissions' }),
       'open-account': () => ctx.onOpenPanel({ kind: 'account' }),
+      'open-orchestrator': () => ctx.onOpenPanel({ kind: 'orchestrator' }),
       ...Object.fromEntries(metadata.configOptions.map(opt => [
         `open-config:${opt.id}`,
         () => ctx.onOpenPanel({ kind: 'config', id: opt.id }),
@@ -449,7 +492,14 @@ function renderSelectConfigPicker(ctx: PanelRenderContext, option: Extract<Sessi
     ]
     : undefined;
 
-  return <picker key="picker" size={ctx.rLayout.panelSize} title={option.name} icon={option.category === 'model' || option.id === 'model' ? 'model' : 'settings'}
+  const isModelPicker = option.category === 'model' || option.id === 'model';
+  const hasOrchestratorOptions = isModelPicker && groups.some(group =>
+    group.id === 'orchestrator' || group.options.some(entry => isOrchestratorModelId(entry.value) || isOrchestratorModelId(entry.name)));
+  const isHighlightedOrchestrator = Boolean(highlighted && (isOrchestratorModelId(highlighted.val.value) || isOrchestratorModelId(highlighted.val.name)));
+  const orchPlanner = ctx.agySettings?.orchestrator?.planner ?? DEFAULT_ORCHESTRATOR_PLANNER;
+  const orchExecutor = ctx.agySettings?.orchestrator?.executor ?? DEFAULT_ORCHESTRATOR_EXECUTOR;
+
+  return <picker key="picker" size={ctx.rLayout.panelSize} title={option.name} icon={isModelPicker ? 'model' : 'settings'}
     subtitle={option.description ?? 'Options supplied by the active agy ACP session'}
     placeholder={`Search ${option.name.toLowerCase()}...`}
     query={ctx.panelDraft.text} cursor={ctx.panelDraft.cursor} onEdit={ctx.onEditPanelDraft}
@@ -461,6 +511,7 @@ function renderSelectConfigPicker(ctx: PanelRenderContext, option: Extract<Sessi
     preview={highlighted ? 'below' : 'none'}
     actions={[
       { id: 'close', label: 'Close', keys: ['esc'] },
+      ...(hasOrchestratorOptions && ctx.onUpdateOrchestratorSettings ? [{ id: 'orchestrator-config', label: 'Orchestrator settings', keys: ['alt', 'o'] }] : []),
       { id: 'apply', label: `Use ${option.name.toLowerCase()}`, primary: true, keys: ['enter'],
         disabled: (!highlighted || ctx.busy || ctx.changingConfig || ctx.disconnected) ? true : undefined },
     ]}
@@ -468,6 +519,7 @@ function renderSelectConfigPicker(ctx: PanelRenderContext, option: Extract<Sessi
     onActivate={event => ctx.onChangeConfig(option, event.item)}
     onAction={{
       close: ctx.onClosePanel,
+      'orchestrator-config': () => ctx.onOpenPanel({ kind: 'orchestrator' }),
       tab: event => {
         if (typeof event.value === 'string') ctx.onSetPickerTab(event.value, false);
       },
@@ -480,6 +532,11 @@ function renderSelectConfigPicker(ctx: PanelRenderContext, option: Extract<Sessi
       { k: 'Option ID', v: highlighted.val.value },
       { k: 'Group', v: highlighted.group.label },
       ...(highlighted.val.description ? [{ k: 'Description', v: highlighted.val.description }] : []),
+      ...(isHighlightedOrchestrator ? [
+        { k: 'Planner model', v: orchPlanner },
+        { k: 'Executor model', v: orchExecutor },
+        { k: 'Configure', v: 'Press O or click Orchestrator settings' },
+      ] : []),
       { k: 'Status', v: highlighted.val.value === option.currentValue ? 'Active in session' : 'Available via ACP metadata' },
     ]} />}
   </picker>;
@@ -515,7 +572,15 @@ function renderSessionsPicker(ctx: PanelRenderContext): JSX.Element {
   }
   const needle = ctx.panelDraft.text.trim();
   const normalizedCwd = normalizeWorkspacePath(ctx.options.cwd);
-  const workspaceCount = filterSessionRows(workspaceRows, ctx.localNames, ctx.activeSessionId, ctx.sessionTitle, 'workspace', '', { currentCwd: ctx.options.cwd }).length;
+  const workspaceCount = filterSessionRows(
+    workspaceRows,
+    ctx.localNames,
+    ctx.activeSessionId,
+    ctx.sessionTitle,
+    'workspace',
+    '',
+    { currentCwd: ctx.options.cwd },
+  ).length;
   const items: PickerItem[] = filtered.map(row => {
     const matchInfo = needle
       ? sessionRowMatchesQuery(row, ctx.localNames, ctx.sessionTitle, needle, filterOpts)
@@ -739,9 +804,12 @@ function renderChangesPicker(ctx: PanelRenderContext): JSX.Element {
     ]}
     onSelect={event => ctx.onSetPickerSelected(event.item)}
     onActivate={event => {
-      const targetPath = usingGit
-        ? (filteredGit.find(item => `git:${item.path}` === event.item)?.path ?? highlightedPath)
-        : (filteredEdits.find(item => item.id === event.item)?.path ?? highlightedPath);
+      const itemPath = event.item
+        ? (usingGit
+          ? filteredGit.find(entry => `git:${entry.path}` === event.item)?.path
+          : filteredEdits.find(item => item.id === event.item)?.path)
+        : undefined;
+      const targetPath = itemPath ?? highlightedPath;
       if (targetPath) { ctx.onClosePanel(); ctx.onAttachFile(targetPath); }
     }}
     onAction={{
@@ -853,6 +921,7 @@ function renderFindPicker(ctx: PanelRenderContext): JSX.Element {
     empty={ctx.entries.length ? 'No transcript entries match your search.' : 'Transcript is empty.'}
     preview={highlighted ? 'below' : 'none'}
     actions={[
+      { id: 'codesearch', label: 'Code search (/cs)' },
       { id: 'copy', label: 'Copy', disabled: !highlighted ? (true as const) : undefined },
       { id: 'jump', label: 'Jump to chat', disabled: !highlighted ? (true as const) : undefined },
       { id: 'close', label: 'Close', keys: ['esc'] },
@@ -861,10 +930,11 @@ function renderFindPicker(ctx: PanelRenderContext): JSX.Element {
     ]}
     onSelect={event => ctx.onSetPickerSelected(event.item)}
     onActivate={event => {
-      const target = filtered.find(m => m.id === event.item) ?? highlighted;
+      const target = (event.item ? filtered.find(m => m.id === event.item) : undefined) ?? highlighted;
       if (target) ctx.onInspectFindMatch(target);
     }}
     onAction={{
+      codesearch: () => ctx.onOpenPanel({ kind: 'codesearch' }),
       close: ctx.onClosePanel,
       tab: event => {
         if (typeof event.value === 'string') ctx.onSetPickerTab(event.value, true);
@@ -928,7 +998,7 @@ function renderTurnsPicker(ctx: PanelRenderContext): JSX.Element {
     ]}
     onSelect={event => ctx.onSetPickerSelected(event.item)}
     onActivate={event => {
-      const target = filtered.find(item => item.entryId === event.item) ?? highlighted;
+      const target = (event.item ? filtered.find(item => item.entryId === event.item) : undefined) ?? highlighted;
       if (target) ctx.onJumpToTurn?.(target.entryId, target.turnNumber);
     }}
     onAction={{
@@ -1007,7 +1077,7 @@ function renderQueuePicker(ctx: PanelRenderContext): JSX.Element {
     ]}
     onSelect={event => ctx.onSetPickerSelected(event.item)}
     onActivate={event => {
-      const target = filtered.find(({ item }) => item.id === event.item) ?? highlightedEntry;
+      const target = (event.item ? filtered.find(({ item }) => item.id === event.item) : undefined) ?? highlightedEntry;
       if (target && target.idx >= 0) ctx.onPullQueued?.(target.idx);
     }}
     onAction={{
@@ -1211,7 +1281,7 @@ function renderCommandsPicker(ctx: PanelRenderContext): JSX.Element {
     ]}
     onSelect={event => ctx.onSetPickerSelected(event.item)}
     onActivate={event => {
-      const target = filtered.find(c => c.name === event.item) ?? highlighted;
+      const target = (event.item ? filtered.find(cmd => cmd.name === event.item) : undefined) ?? highlighted;
       if (target) ctx.onChooseCommand(target);
     }}
     onAction={{
@@ -1275,8 +1345,9 @@ function renderMcpPicker(ctx: PanelRenderContext): JSX.Element {
     ]}
     onSelect={event => ctx.onSetPickerSelected(event.item)}
     onActivate={event => {
-      const target = filtered.find(s => s.name === event.item) ?? highlighted;
-      if (target && !ctx.extLoading) ctx.onToggleMcp(target.name, target.status !== 'enabled');
+      if (ctx.extLoading) return;
+      const target = (event.item ? filtered.find(server => server.name === event.item) : undefined) ?? highlighted;
+      if (target) ctx.onToggleMcp(target.name, target.status !== 'enabled');
     }}
     onAction={{
       close: ctx.onClosePanel,
@@ -1356,8 +1427,9 @@ function renderPluginsPicker(ctx: PanelRenderContext): JSX.Element {
     ]}
     onSelect={event => ctx.onSetPickerSelected(event.item)}
     onActivate={event => {
-      const target = filtered.find(p => p.name === event.item) ?? highlighted;
-      if (target && !ctx.extLoading) ctx.onTogglePlugin(target.name, !target.enabled);
+      if (ctx.extLoading) return;
+      const target = (event.item ? filtered.find(plugin => plugin.name === event.item) : undefined) ?? highlighted;
+      if (target) ctx.onTogglePlugin(target.name, !target.enabled);
     }}
     onAction={{
       close: ctx.onClosePanel,
@@ -1498,7 +1570,7 @@ function renderTemplatesPicker(ctx: PanelRenderContext): JSX.Element {
     ]}
     onSelect={event => ctx.onSetPickerSelected(event.item)}
     onActivate={event => {
-      const target = filtered.find(tpl => tpl.name === event.item) ?? highlighted;
+      const target = (event.item ? filtered.find(tpl => tpl.name === event.item) : undefined) ?? highlighted;
       if (target) insertTemplate(target);
     }}
     onAction={{
@@ -1709,7 +1781,7 @@ function renderTasksPicker(ctx: PanelRenderContext): JSX.Element {
     ]}
     onSelect={event => ctx.onSetPickerSelected(event.item)}
     onActivate={event => {
-      const target = combinedRows.find(row => row.id === event.item) ?? highlighted;
+      const target = (event.item ? combinedRows.find(row => row.id === event.item) : undefined) ?? highlighted;
       openLiveOutput(target);
     }}
     onAction={{
@@ -2164,16 +2236,21 @@ function renderKeysOverlay(ctx: PanelRenderContext): JSX.Element {
         <section head="Navigation & Quick Panels">
           <kv items={[
             { k: 'Ctrl+K', v: 'Open Commands & Quick Switcher palette' },
+            { k: 'Shift+Tab', v: 'Cycle execution mode (default -> accept-edits -> plan)' },
+            { k: 'Ctrl+O', v: 'Expand or collapse all reasoning thoughts & tool cards' },
+            { k: 'Alt+P', v: 'Expand or collapse pinned plan progress in dock' },
+            { k: 'Ctrl+R', v: 'Open conversation Artifact Review panel (/artifact)' },
             { k: 'Ctrl+Tab / Alt+1..6', v: 'Cycle or jump between open session tabs' },
             { k: 'Ctrl+Up / Ctrl+Down', v: 'Jump to previous / next user turn in transcript' },
             { k: 'Ctrl+Shift+Z / Alt+Up', v: 'Jump to the start of the latest assistant reply' },
             { k: 'Ctrl+Home / Ctrl+End', v: 'Scroll to top or bottom of conversation' },
             { k: 'Esc x2 (idle empty)', v: 'Open Turn Outline Navigator (/turns) to jump or reuse prompts' },
-            { k: '/turns · /queue', v: 'Open Turn Outline Navigator or Prompt Queue Manager' },
+            { k: '/fork · /btw · /skills', v: 'Fork session via ACP, ask side question, or browse skills' },
+            { k: '/turns · /queue · /cs', v: 'Open Turn Outline, Prompt Queue, or Code Search' },
             { k: 'PageUp / PageDown', v: 'Scroll conversation or active modal overlay' },
             { k: 'Meta+A (or Ctrl+A)', v: 'Select all composer text (toggle Ctrl+A behavior in /settings)' },
             { k: 'Esc', v: 'Step back from sub-panel, dismiss popup, or cancel active turn' },
-            { k: 'Ctrl+C / Ctrl+Q', v: 'Quit agy-tern safely and close ACP session' },
+            { k: 'Ctrl+C / Ctrl+Q / Ctrl+D', v: 'Quit agy-tern safely (Ctrl+D quits on empty composer)' },
           ]} />
         </section>
         <section head="Approvals & Follow-up Modals">
@@ -2332,13 +2409,10 @@ function renderContextOverlay(ctx: PanelRenderContext): JSX.Element {
           <kv items={[...ctx.draftBudget.entries]
             .sort((a, b) => b.estimatedTokens - a.estimatedTokens)
             .slice(0, 12)
-            .map(entry => {
-              const shortPath = entry.path.length > 36 ? `...${entry.path.slice(-33)}` : entry.path;
-              return {
-                k: `${entry.kind}: ${shortPath}`,
-                v: `~${formatCompactTokens(entry.estimatedTokens)} tokens${entry.capped ? ' (capped)' : ''}`,
-              };
-            })} />
+            .map(entry => ({
+              k: `${entry.kind}: ${entry.path.length > 36 ? `...${entry.path.slice(-33)}` : entry.path}`,
+              v: `~${formatCompactTokens(entry.estimatedTokens)} tokens${entry.capped ? ' (capped)' : ''}`,
+            }))} />
         </section>}
         {ctx.pinnedFiles && ctx.pinnedFiles.length > 0 && <section head={`Sticky Pinned Files (${ctx.pinnedFiles.length})`}>
           <col gap="xs">
@@ -2673,10 +2747,425 @@ function renderRewindPicker(ctx: PanelRenderContext): JSX.Element {
   </picker>;
 }
 
+function renderOrchestratorOverlay(ctx: PanelRenderContext): JSX.Element {
+  const choices = buildOrchestratorChoices(ctx.metadata.availableModels);
+  const currentPlanner = parseModelLabelAndEffort(ctx.agySettings?.orchestrator?.planner ?? DEFAULT_ORCHESTRATOR_PLANNER);
+  const currentExecutor = parseModelLabelAndEffort(ctx.agySettings?.orchestrator?.executor ?? DEFAULT_ORCHESTRATOR_EXECUTOR);
+  const plannerFamily = choices.planners.find(f => f.base === currentPlanner.base) ?? choices.planners[0]!;
+  const executorFamily = choices.executors.find(f => f.base === currentExecutor.base) ?? choices.executors[0]!;
+  const plannerEffort = plannerFamily.efforts.find(e => e.toLowerCase() === (currentPlanner.effort ?? '').toLowerCase()) ?? plannerFamily.defaultEffort;
+  const executorEffort = executorFamily.efforts.find(e => e.toLowerCase() === (currentExecutor.effort ?? '').toLowerCase()) ?? executorFamily.defaultEffort;
+  const fullPlanner = formatOrchestratorModelLabel(plannerFamily.base, plannerEffort);
+  const fullExecutor = formatOrchestratorModelLabel(executorFamily.base, executorEffort);
+  const focusedRow = ctx.panelSelection % 4;
+
+  const applyPatch = (nextPlanner = fullPlanner, nextExecutor = fullExecutor, activate = false): void => {
+    ctx.onUpdateOrchestratorSettings?.({ planner: nextPlanner, executor: nextExecutor }, activate);
+  };
+
+  return <overlay key="panel" head="Orchestrator Planner & Executor" icon="model" modal size={ctx.rLayout.panelSize}
+    meta="Saved under orchestrator in ~/.gemini/antigravity-cli/settings.json"
+    end={<button keys={['esc']} variant="quiet" onClick={ctx.onClosePanel}>Back</button>}
+    foot={<row gap="xs" justify="between" align="center" wrap>
+      <text><span s="muted">Up/Down focuses row · Left/Right changes choice · Enter switches to Orchestrator</span></text>
+      <row gap="xs">
+        <button size="sm" variant="quiet" onClick={() => applyPatch(DEFAULT_ORCHESTRATOR_PLANNER, DEFAULT_ORCHESTRATOR_EXECUTOR)}>
+          Reset defaults
+        </button>
+        <button size="sm" variant="primary" disabled={ctx.busy || ctx.changingConfig || ctx.disconnected}
+          onClick={() => applyPatch(fullPlanner, fullExecutor, true)}>
+          Use Orchestrator in session
+        </button>
+      </row>
+    </row>}>
+    <scroll key="overlay-scroll" bar="always" max={{ h: ctx.rLayout.inspectBodyMaxH }}>
+      <col gap="md">
+        <section head={`Planner model${focusedRow === 0 ? ' (focused)' : ''}`}>
+          <row gap="xs" wrap>
+            {choices.planners.map(fam => {
+              const active = fam.base === plannerFamily.base;
+              const nextEffort = fam.efforts.includes(plannerEffort) ? plannerEffort : fam.defaultEffort;
+              return <button key={`pl-${fam.base}`} size="sm" variant={active ? 'primary' : 'default'}
+                on={active}
+                onClick={() => applyPatch(formatOrchestratorModelLabel(fam.base, nextEffort), fullExecutor)}>
+                {fam.base}
+              </button>;
+            })}
+          </row>
+        </section>
+        <section head={`Planner effort${focusedRow === 1 ? ' (focused)' : ''}`}>
+          <row gap="xs" wrap>
+            {plannerFamily.efforts.map(eff => {
+              const active = eff === plannerEffort;
+              return <button key={`pe-${eff}`} size="sm" variant={active ? 'primary' : 'default'}
+                on={active}
+                onClick={() => applyPatch(formatOrchestratorModelLabel(plannerFamily.base, eff), fullExecutor)}>
+                {eff}
+              </button>;
+            })}
+          </row>
+        </section>
+        <section head={`Executor model${focusedRow === 2 ? ' (focused)' : ''}`}>
+          <row gap="xs" wrap>
+            {choices.executors.map(fam => {
+              const active = fam.base === executorFamily.base;
+              const nextEffort = fam.efforts.includes(executorEffort) ? executorEffort : fam.defaultEffort;
+              return <button key={`ex-${fam.base}`} size="sm" variant={active ? 'primary' : 'default'}
+                on={active}
+                onClick={() => applyPatch(fullPlanner, formatOrchestratorModelLabel(fam.base, nextEffort))}>
+                {fam.base}
+              </button>;
+            })}
+          </row>
+        </section>
+        <section head={`Executor effort${focusedRow === 3 ? ' (focused)' : ''}`}>
+          <row gap="xs" wrap>
+            {executorFamily.efforts.map(eff => {
+              const active = eff === executorEffort;
+              return <button key={`ee-${eff}`} size="sm" variant={active ? 'primary' : 'default'}
+                on={active}
+                onClick={() => applyPatch(fullPlanner, formatOrchestratorModelLabel(executorFamily.base, eff))}>
+                {eff}
+              </button>;
+            })}
+          </row>
+        </section>
+        <kv items={[
+          { k: 'settings.json planner', v: fullPlanner },
+          { k: 'settings.json executor', v: fullExecutor },
+        ]} />
+      </col>
+    </scroll>
+  </overlay>;
+}
+
+function renderSkillsPicker(ctx: PanelRenderContext): JSX.Element {
+  const skills = ctx.skillsList ?? [];
+  const allVisible = filterSkillsList(skills, 'all', ctx.panelDraft.text);
+  const filtered = filterSkillsList(skills, ctx.pickerTab, ctx.panelDraft.text);
+  const order = filtered.map(s => s.name);
+  const selectedName = order.includes(ctx.pickerSelected) ? ctx.pickerSelected : (order[0] ?? '');
+  const highlighted = filtered.find(s => s.name === selectedName);
+  const items: PickerItem[] = filtered.map(skill => ({
+    id: skill.name,
+    label: `/${skill.name}`,
+    detail: skill.description || skill.filePath,
+    badges: [
+      { text: skill.scope, tone: skill.scope === 'workspace' ? 'accent' as const : skill.scope === 'plugin' ? 'info' as const : 'neutral' as const },
+      ...(skill.pluginName ? [{ text: skill.pluginName, tone: 'muted' as const }] : []),
+    ],
+    node: 'pv',
+  }));
+  return <picker key="picker" size={ctx.rLayout.panelSize} title="Agent Skills (/skills)" icon="compass"
+    subtitle="Loaded progressive-disclosure skills across workspace, global, plugin, and built-in scopes"
+    placeholder="Search skills by name or description..."
+    query={ctx.panelDraft.text} cursor={ctx.panelDraft.cursor} onEdit={ctx.onEditPanelDraft}
+    tabs={[
+      { id: 'all', label: 'All', count: allVisible.length },
+      { id: 'workspace', label: 'Workspace', count: allVisible.filter(s => s.scope === 'workspace').length },
+      { id: 'global', label: 'Global', count: allVisible.filter(s => s.scope === 'global').length },
+      { id: 'plugin', label: 'Plugins', count: allVisible.filter(s => s.scope === 'plugin').length },
+      { id: 'builtin', label: 'Built-in', count: allVisible.filter(s => s.scope === 'builtin').length },
+    ]}
+    tab={ctx.pickerTab} order={order} items={items} selected={selectedName}
+    state={ctx.extLoading ? 'loading' : ctx.panelError ? 'error' : 'ready'}
+    message={ctx.extLoading ? 'Scanning installed skills...' : (ctx.panelError || undefined)}
+    empty="No skills found matching your filter."
+    preview={highlighted ? 'below' : 'none'}
+    actions={[
+      ...(ctx.onRefreshSkills ? [{ id: 'refresh', label: 'Reload' }] : []),
+      ...(highlighted ? [{ id: 'inspect', label: 'Inspect SKILL.md' }] : []),
+      { id: 'close', label: 'Close', keys: ['esc'] },
+      ...(highlighted ? [{ id: 'insert', label: `Use /${highlighted.name}`, primary: true, keys: ['enter'] }] : []),
+    ]}
+    onSelect={event => ctx.onSetPickerSelected(event.item)}
+    onActivate={event => {
+      const target = filtered.find(s => s.name === event.item) ?? highlighted;
+      if (!target) return;
+      ctx.onClosePanel();
+      ctx.onSetDraft({ text: `/${target.name} `, cursor: target.name.length + 2 });
+      ctx.onFocus('dock.draft');
+    }}
+    onAction={{
+      close: ctx.onClosePanel,
+      tab: event => { if (typeof event.value === 'string') ctx.onSetPickerTab(event.value, true); },
+      refresh: () => ctx.onRefreshSkills?.(),
+      inspect: () => {
+        if (!highlighted) return;
+        if (ctx.onInspectExternalTextFile) ctx.onInspectExternalTextFile(`Skill: /${highlighted.name}`, highlighted.filePath);
+        else ctx.onInspectGitFile(highlighted.filePath);
+      },
+      insert: () => {
+        if (!highlighted) return;
+        ctx.onClosePanel();
+        ctx.onSetDraft({ text: `/${highlighted.name} `, cursor: highlighted.name.length + 2 });
+        ctx.onFocus('dock.draft');
+      },
+    }}>
+    {highlighted && <kv key="pv" items={[
+      { k: 'Skill', v: `/${highlighted.name}` },
+      { k: 'Scope', v: highlighted.pluginName ? `${highlighted.scope} (${highlighted.pluginName})` : highlighted.scope },
+      { k: 'Path', v: formatPathLabel(highlighted.filePath, ctx.options.cwd) },
+      ...(highlighted.description ? [{ k: 'Description', v: highlighted.description }] : []),
+    ]} />}
+  </picker>;
+}
+
+function renderHooksPicker(ctx: PanelRenderContext): JSX.Element {
+  const hooks = ctx.hooksList ?? [];
+  const allVisible = filterHooksList(hooks, 'all', ctx.panelDraft.text);
+  const filtered = filterHooksList(hooks, ctx.pickerTab, ctx.panelDraft.text);
+  const order = filtered.map(h => h.id);
+  const selectedId = order.includes(ctx.pickerSelected) ? ctx.pickerSelected : (order[0] ?? '');
+  const highlighted = filtered.find(h => h.id === selectedId);
+  const items: PickerItem[] = filtered.map(hook => ({
+    id: hook.id,
+    label: `${hook.event} (${hook.matcher})`,
+    detail: hook.command,
+    badges: [
+      { text: hook.scope, tone: hook.scope === 'workspace' ? 'accent' as const : hook.scope === 'plugin' ? 'info' as const : 'neutral' as const },
+      ...(hook.pluginName ? [{ text: hook.pluginName, tone: 'muted' as const }] : []),
+    ],
+    node: 'pv',
+  }));
+  return <picker key="picker" size={ctx.rLayout.panelSize} title="Lifecycle hooks (/hooks)" icon="settings"
+    subtitle="Configured PreToolUse, PostToolUse, SessionStart, and Stop script hooks from hooks.json"
+    placeholder="Search hooks by event, matcher, or command..."
+    query={ctx.panelDraft.text} cursor={ctx.panelDraft.cursor} onEdit={ctx.onEditPanelDraft}
+    tabs={[
+      { id: 'all', label: 'All', count: allVisible.length },
+      { id: 'workspace', label: 'Workspace', count: allVisible.filter(h => h.scope === 'workspace').length },
+      { id: 'global', label: 'Global', count: allVisible.filter(h => h.scope === 'global').length },
+      { id: 'plugin', label: 'Plugins', count: allVisible.filter(h => h.scope === 'plugin').length },
+    ]}
+    tab={ctx.pickerTab} order={order} items={items} selected={selectedId}
+    state={ctx.extLoading ? 'loading' : ctx.panelError ? 'error' : 'ready'}
+    empty="No hooks configured in workspace, ~/.gemini/config/hooks.json, or plugins."
+    preview={highlighted ? 'below' : 'none'}
+    actions={[
+      ...(ctx.onRefreshHooks ? [{ id: 'refresh', label: 'Refresh' }] : []),
+      { id: 'close', label: 'Close', keys: ['esc'] },
+      ...(highlighted ? [{ id: 'inspect', label: 'Inspect hooks.json', primary: true, keys: ['enter'] }] : []),
+    ]}
+    onSelect={event => ctx.onSetPickerSelected(event.item)}
+    onActivate={event => {
+      const target = filtered.find(h => h.id === event.item) ?? highlighted;
+      if (!target) return;
+      if (ctx.onInspectExternalTextFile) ctx.onInspectExternalTextFile(`Hooks: ${target.event}`, target.sourcePath);
+      else ctx.onInspectGitFile(target.sourcePath);
+    }}
+    onAction={{
+      close: ctx.onClosePanel,
+      tab: event => { if (typeof event.value === 'string') ctx.onSetPickerTab(event.value, true); },
+      refresh: () => ctx.onRefreshHooks?.(),
+      inspect: () => {
+        if (!highlighted) return;
+        if (ctx.onInspectExternalTextFile) ctx.onInspectExternalTextFile(`Hooks: ${highlighted.event}`, highlighted.sourcePath);
+        else ctx.onInspectGitFile(highlighted.sourcePath);
+      },
+    }}>
+    {highlighted && <kv key="pv" items={[
+      { k: 'Event', v: highlighted.event },
+      { k: 'Matcher', v: highlighted.matcher },
+      { k: 'Command', v: highlighted.command },
+      { k: 'Scope', v: highlighted.pluginName ? `${highlighted.scope} (${highlighted.pluginName})` : highlighted.scope },
+      ...(highlighted.timeout !== undefined ? [{ k: 'Timeout', v: `${highlighted.timeout}s` }] : []),
+      { k: 'Source', v: formatPathLabel(highlighted.sourcePath, ctx.options.cwd) },
+    ]} />}
+  </picker>;
+}
+
+function renderArtifactsPicker(ctx: PanelRenderContext): JSX.Element {
+  const artifacts = ctx.artifactsList ?? [];
+  const allVisible = filterArtifactsList(artifacts, 'all', ctx.panelDraft.text);
+  const filtered = filterArtifactsList(artifacts, ctx.pickerTab, ctx.panelDraft.text);
+  const order = filtered.map(a => a.path);
+  const selectedPath = order.includes(ctx.pickerSelected) ? ctx.pickerSelected : (order[0] ?? '');
+  const highlighted = filtered.find(a => a.path === selectedPath);
+  const items: PickerItem[] = filtered.map(art => ({
+    id: art.path,
+    label: art.name,
+    detail: `${art.kind} · ${Math.max(1, Math.round(art.sizeBytes / 1024))} KB`,
+    badges: [{ text: art.kind, tone: art.kind === 'markdown' ? 'accent' as const : art.kind === 'image' ? 'info' as const : 'neutral' as const }],
+    node: 'pv',
+  }));
+  const openSelected = (target: SessionArtifactEntry | undefined): void => {
+    if (!target) return;
+    if (ctx.onOpenArtifact) {
+      ctx.onOpenArtifact(target);
+      return;
+    }
+    if (ctx.onInspectExternalTextFile) {
+      ctx.onInspectExternalTextFile(target.name, target.path);
+    } else {
+      ctx.onInspectGitFile(target.path);
+    }
+  };
+  return <picker key="picker" size={ctx.rLayout.panelSize} title="Artifacts (/artifact)" icon="file"
+    subtitle={`Conversation artifacts for session ${ctx.activeSessionId ? ctx.activeSessionId.slice(0, 8) : 'active'}`}
+    placeholder="Filter artifacts by name..."
+    query={ctx.panelDraft.text} cursor={ctx.panelDraft.cursor} onEdit={ctx.onEditPanelDraft}
+    tabs={[
+      { id: 'all', label: 'All', count: allVisible.length },
+      { id: 'docs', label: 'Docs', count: allVisible.filter(a => a.kind !== 'image').length },
+      { id: 'images', label: 'Images', count: allVisible.filter(a => a.kind === 'image').length },
+    ]}
+    tab={ctx.pickerTab} order={order} items={items} selected={selectedPath}
+    state={ctx.extLoading ? 'loading' : 'ready'}
+    empty="No conversation artifacts saved yet for this session."
+    preview={highlighted ? 'below' : 'none'}
+    actions={[
+      ...(ctx.onRefreshArtifacts ? [{ id: 'refresh', label: 'Refresh' }] : []),
+      ...(highlighted ? [{ id: 'copy', label: 'Copy path' }] : []),
+      { id: 'close', label: 'Close', keys: ['esc'] },
+      ...(highlighted ? [{
+        id: 'open',
+        label: highlighted.kind === 'markdown' ? 'Review in /doc' : 'Inspect',
+        primary: true,
+        keys: ['enter'],
+      }] : []),
+    ]}
+    onSelect={event => ctx.onSetPickerSelected(event.item)}
+    onActivate={event => {
+      const target = filtered.find(a => a.path === event.item) ?? highlighted;
+      openSelected(target);
+    }}
+    onAction={{
+      close: ctx.onClosePanel,
+      tab: event => { if (typeof event.value === 'string') ctx.onSetPickerTab(event.value, true); },
+      refresh: () => ctx.onRefreshArtifacts?.(),
+      copy: () => { if (highlighted) ctx.onCopy(highlighted.path); },
+      open: () => openSelected(highlighted),
+    }}>
+    {highlighted && <col key="pv" gap="xs">
+      <kv items={[
+        { k: 'Artifact', v: highlighted.name },
+        { k: 'Kind', v: highlighted.kind },
+        { k: 'Size', v: `${highlighted.sizeBytes.toLocaleString()} bytes` },
+        { k: 'Modified', v: new Date(highlighted.updatedAtMs).toISOString().slice(0, 19).replace('T', ' ') },
+        { k: 'Path', v: formatPathLabel(highlighted.path, ctx.options.cwd) },
+      ]} />
+      {highlighted.kind === 'image' && <col align="center"><media path={highlighted.path} /></col>}
+    </col>}
+  </picker>;
+}
+
+function renderCodeSearchPicker(ctx: PanelRenderContext): JSX.Element {
+  const matches = ctx.codeSearchMatches ?? [];
+  const order = matches.map(m => m.id);
+  const selectedId = order.includes(ctx.pickerSelected) ? ctx.pickerSelected : (order[0] ?? '');
+  const highlighted = matches.find(m => m.id === selectedId);
+  const items: PickerItem[] = matches.map(match => ({
+    id: match.id,
+    label: `${match.path}:${match.line}`,
+    detail: match.preview,
+    node: 'pv',
+  }));
+  return <picker key="picker" size={ctx.rLayout.panelSize} title="Code search (/codesearch)" icon="file"
+    subtitle="Search workspace source files (type at least 2 characters)"
+    placeholder="Search code across workspace..."
+    query={ctx.panelDraft.text} cursor={ctx.panelDraft.cursor} onEdit={ctx.onEditPanelDraft}
+    order={order} items={items} selected={selectedId}
+    state={ctx.codeSearchLoading ? 'loading' : ctx.panelError ? 'error' : 'ready'}
+    empty={ctx.panelDraft.text.trim().length < 2 ? 'Type at least 2 characters to search code.' : 'No matching lines found.'}
+    preview={highlighted ? 'below' : 'none'}
+    actions={[
+      { id: 'find', label: 'Transcript search (/find)' },
+      ...(highlighted ? [
+        { id: 'attach', label: 'Attach' },
+        { id: 'split', label: 'Open in split' },
+      ] : []),
+      { id: 'close', label: 'Close', keys: ['esc'] },
+      ...(highlighted ? [{ id: 'inspect', label: 'Inspect file', primary: true, keys: ['enter'] }] : []),
+    ]}
+    onSelect={event => ctx.onSetPickerSelected(event.item)}
+    onActivate={event => {
+      const target = matches.find(m => m.id === event.item) ?? highlighted;
+      if (target) ctx.onInspectGitFile(target.path);
+    }}
+    onAction={{
+      find: () => ctx.onOpenPanel({ kind: 'find' }),
+      close: ctx.onClosePanel,
+      attach: () => { if (highlighted) { ctx.onClosePanel(); ctx.onAttachFile(highlighted.path); } },
+      split: () => { if (highlighted) ctx.onOpenSplit(highlighted.path, highlighted.line); },
+      inspect: () => { if (highlighted) ctx.onInspectGitFile(highlighted.path); },
+    }}>
+    {highlighted && <col key="pv" gap="xs">
+      <kv items={[
+        { k: 'File', v: highlighted.path },
+        { k: 'Location', v: `Line ${highlighted.line}, Column ${highlighted.col}` },
+      ]} />
+      <code wrap>{highlighted.preview}</code>
+    </col>}
+  </picker>;
+}
+
+function renderBtwOverlay(ctx: PanelRenderContext, state: { question: string; answer: string; loading: boolean; error?: string }): JSX.Element {
+  return <overlay key="panel" head="Side question (/btw)" icon="chat" modal size={ctx.rLayout.panelSize}
+    meta={state.loading ? 'Asking Antigravity in the background...' : state.error ? 'Side request failed' : 'Complete (does not interrupt main session)'}
+    end={<button keys={['esc']} variant="quiet" onClick={ctx.onClosePanel}>Close</button>}
+    foot={<row gap="xs" justify="between" align="center" wrap>
+      <text><span s="muted">Copy anytime with /copy btw · Main session untouched</span></text>
+      <row gap="xs">
+        {state.loading && ctx.onStopBtw && <button size="sm" variant="danger" onClick={ctx.onStopBtw}>Stop</button>}
+        {!state.loading && state.answer && <>
+          <button size="sm" variant="quiet" icon="copy" onClick={() => ctx.onCopy(state.answer)}>Copy answer</button>
+          {ctx.onInsertBtwAnswer && <button size="sm" variant="default" onClick={() => ctx.onInsertBtwAnswer?.(state.answer)}>
+            Insert in draft
+          </button>}
+        </>}
+      </row>
+    </row>}>
+    <scroll key="overlay-scroll" bar="always" max={{ h: ctx.rLayout.inspectBodyMaxH }}>
+      <col gap="md">
+        <card head="Question" icon="chat">
+          <text wrap="word">{state.question}</text>
+        </card>
+        {state.loading && <spinner label="Running side query (`agy -p`)..." />}
+        {state.error && <text wrap="word"><span s="error">{state.error}</span></text>}
+        {state.answer && <md>{state.answer}</md>}
+      </col>
+    </scroll>
+  </overlay>;
+}
+
+function renderAddDirOverlay(ctx: PanelRenderContext): JSX.Element {
+  const extraDirs = ctx.options.additionalDirectories ?? [];
+  return <overlay key="panel" head="Workspace directories (--add-dir)" icon="folder" modal size={ctx.rLayout.panelSize}
+    meta={`${1 + extraDirs.length} active root(s)`}
+    end={<button keys={['esc']} variant="quiet" onClick={ctx.onClosePanel}>Close</button>}
+    foot={<row gap="xs" justify="between" align="center" wrap>
+      <text><span s="muted">Adding a directory reconnects ACP while keeping the active conversation</span></text>
+      <button size="sm" variant="primary" keys={['enter']}
+        disabled={!ctx.panelDraft.text.trim() || ctx.busy || !ctx.onAddExtraDirectory}
+        onClick={() => ctx.onAddExtraDirectory?.(ctx.panelDraft.text.trim())}>
+        Add directory
+      </button>
+    </row>}>
+    <scroll key="overlay-scroll" bar="always" max={{ h: ctx.rLayout.inspectBodyMaxH }}>
+      <col gap="md">
+        <input key="query" aria="Directory path to add" text={ctx.panelDraft.text} cursor={ctx.panelDraft.cursor}
+          anchor={ctx.panelDraft.anchor}
+          placeholder="e.g. ../shared-lib or /abs/path/to/repo"
+          onFocus={() => ctx.onFocus('layer.panel.query')}
+          onEdit={ctx.onEditPanelDraft} />
+        {ctx.panelError && <text wrap="word"><span s="error">{ctx.panelError}</span></text>}
+        <section head="Active Roots">
+          <kv items={[
+            { k: 'Primary cwd', v: ctx.options.cwd },
+            ...extraDirs.map((dir, i) => ({ k: `Extra #${i + 1}`, v: dir })),
+          ]} />
+        </section>
+      </col>
+    </scroll>
+  </overlay>;
+}
+
 /** Render the active modal picker, prefs window, report overlay, or inspector dialog. */
 export function renderActivePanel(ctx: PanelRenderContext): JSX.Element {
   const currentPanel = ctx.panel;
   if (currentPanel.kind === 'settings') return renderPrefsPanel(ctx);
+  if (currentPanel.kind === 'orchestrator') return renderOrchestratorOverlay(ctx);
   if (currentPanel.kind === 'doc-review') return renderDocReviewOverlay(ctx);
   if (currentPanel.kind === 'worktrees') return renderWorktreesPicker(ctx);
   if (currentPanel.kind === 'rewind') return renderRewindPicker(ctx);
@@ -2686,6 +3175,12 @@ export function renderActivePanel(ctx: PanelRenderContext): JSX.Element {
   if (currentPanel.kind === 'context') return renderContextOverlay(ctx);
   if (currentPanel.kind === 'remote-control') return renderRemoteControlOverlay(ctx);
   if (currentPanel.kind === 'profile') return renderProfileOverlay(ctx);
+  if (currentPanel.kind === 'skills') return renderSkillsPicker(ctx);
+  if (currentPanel.kind === 'hooks') return renderHooksPicker(ctx);
+  if (currentPanel.kind === 'artifacts') return renderArtifactsPicker(ctx);
+  if (currentPanel.kind === 'codesearch') return renderCodeSearchPicker(ctx);
+  if (currentPanel.kind === 'btw') return renderBtwOverlay(ctx, currentPanel);
+  if (currentPanel.kind === 'add-dir') return renderAddDirOverlay(ctx);
   const config = currentPanel.kind === 'config' ? ctx.metadata.configOptions.find(option => option.id === currentPanel.id) : undefined;
   if (currentPanel.kind === 'config' && config?.type === 'select') return renderSelectConfigPicker(ctx, config);
   if (currentPanel.kind === 'commands') return renderCommandsPicker(ctx);

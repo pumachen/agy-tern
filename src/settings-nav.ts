@@ -1,6 +1,7 @@
 import type { Key, PrefsControl, PrefsRow } from '@stencil-hq/tern';
 import type { SessionConfigOption } from '@agentclientprotocol/sdk';
 import type { AgentMetadata, AgentOptions, AgentSession } from './contracts';
+import { formatOrchestratorSummary, type AgySettingsSnapshot } from './agy-settings';
 import { configLabel, configValues } from './commands';
 import { draftKey, type Draft } from './draft';
 import {
@@ -66,6 +67,7 @@ export interface SettingsViewInput {
   hasPendingPermissions?: boolean;
   sessionOperation: string | undefined;
   updateStatus?: UpdateStatusState;
+  agySettings?: AgySettingsSnapshot;
 }
 
 export interface SettingsViewData {
@@ -225,7 +227,7 @@ export function buildSettingsViewData(input: SettingsViewInput): SettingsViewDat
         {
           id: 'thoughtExpanded',
           label: 'Expand Thought blocks by default',
-          hint: 'Keep reasoning expanded after turns finish (live thinking expands while running)',
+          hint: 'Keep reasoning expanded after turns finish; `/thinking on|off` syncs with official showThinking',
           changed: userPrefs.thoughtExpanded !== DEFAULT_PREFS.thoughtExpanded,
           defaultLabel: DEFAULT_PREFS.thoughtExpanded ? 'On' : 'Off',
           control: { k: 'switch', on: userPrefs.thoughtExpanded },
@@ -478,6 +480,19 @@ export function buildSettingsViewData(input: SettingsViewInput): SettingsViewDat
         },
       ],
     },
+    ...(input.agySettings !== undefined ? [{
+      id: 'orchestrator-config',
+      title: 'Orchestrator Planner & Executor',
+      page: 'session' as const,
+      rows: [
+        {
+          id: 'open-orchestrator',
+          label: 'Planner & Executor models',
+          hint: `Current: ${formatOrchestratorSummary(input.agySettings.orchestrator)} · Saved under "orchestrator" in settings.json`,
+          control: { k: 'action' as const, act: 'open-orchestrator', label: 'Configure' },
+        },
+      ],
+    }] : []),
     {
       id: 'perms-summary',
       title: 'Sandbox & Mode',
@@ -539,6 +554,9 @@ export function buildSettingsViewData(input: SettingsViewInput): SettingsViewDat
         { id: 'k-words', label: 'Jump by word', control: { k: 'keys', keys: [['ctrl', 'left'], ['ctrl', 'right']] } },
         { id: 'k-lines-hist', label: 'Move line / prompt history (when empty)', control: { k: 'keys', keys: [['up'], ['down']] } },
         { id: 'k-turns', label: 'Jump between user turns in transcript', control: { k: 'keys', keys: [['ctrl', 'up'], ['ctrl', 'down']] } },
+        { id: 'k-cycle-mode', label: 'Cycle agent mode (default / accept-edits / plan)', control: { k: 'keys', keys: [['shift', 'tab']] } },
+        { id: 'k-toggle-fold', label: 'Expand or collapse all reasoning & tool cards', control: { k: 'keys', keys: [['ctrl', 'o']] } },
+        { id: 'k-artifacts', label: 'Open conversation artifact review (/artifact)', control: { k: 'keys', keys: [['ctrl', 'r']] } },
         { id: 'k-kill', label: 'Delete word / line start / line end', control: { k: 'keys', keys: [['ctrl', 'w'], ['ctrl', 'u'], ['ctrl', 'k']] } },
         { id: 'k-undo', label: 'Undo composer edit', control: { k: 'keys', keys: [['ctrl', 'z']] } },
         { id: 'k-slash', label: 'Slash commands', control: { k: 'keys', keys: [['/']] } },
@@ -550,7 +568,7 @@ export function buildSettingsViewData(input: SettingsViewInput): SettingsViewDat
         { id: 'k-jump-reply', label: 'Jump to start of latest reply', control: { k: 'keys', keys: [['ctrl', 'shift', 'z'], ['alt', 'up']] } },
         { id: 'k-inspect', label: 'Inspect modal scroll & actions', control: { k: 'keys', keys: [['page_up'], ['page_down'], ['c'], ['s'], ['a']] } },
         { id: 'k-allow', label: 'Allow / Deny tool once', control: { k: 'keys', keys: [['ctrl', 'y'], ['ctrl', 'n']] } },
-        { id: 'k-quit', label: 'Quit frontend', control: { k: 'keys', keys: [['ctrl', 'q']] } },
+        { id: 'k-quit', label: 'Quit frontend (or Ctrl+D on empty composer)', control: { k: 'keys', keys: [['ctrl', 'q'], ['ctrl', 'd']] } },
       ],
     },
   ];

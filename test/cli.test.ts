@@ -128,4 +128,53 @@ describe('CLI argument parser', () => {
     expect(parseCliArgs(['update', '--help'], root)).toMatchObject({ help: true });
     expect(() => parseCliArgs(['update', 'extra-arg'], root)).toThrow('Unexpected extra arguments for update');
   });
+
+  test('routes official agy passthrough subcommands, print flags, --sandbox, --log-file, and rejects --dangerously-skip-permissions', async () => {
+    const root = await makeTempDir();
+    const extra = join(root, 'extra');
+    await mkdir(extra);
+
+    for (const subcmd of [
+      'models', 'usage', 'changelog', 'mcp', 'plugin', 'plugins',
+      'conversations', 'remote-control', 'agents', 'agent', 'mic-serve', 'acp', 'install',
+    ]) {
+      expect(parseCliArgs([subcmd, '--help'], root)).toMatchObject({
+        passthroughAgyArgs: [subcmd, '--help'],
+        help: false,
+      });
+    }
+
+    expect(parseCliArgs(['-p', 'Summarize repo', '--output-format', 'json'], root)).toMatchObject({
+      passthroughAgyArgs: ['-p', 'Summarize repo', '--output-format', 'json'],
+      help: false,
+    });
+    expect(parseCliArgs(['--print', '/usage'], root)).toMatchObject({
+      passthroughAgyArgs: ['--print', '/usage'],
+      help: false,
+    });
+    expect(parseCliArgs(['--remote-agent', 'fix', '--cwd', root], root)).toMatchObject({
+      cwd: root,
+      passthroughAgyArgs: ['--remote-agent', 'fix'],
+    });
+    expect(parseCliArgs(['--settings', 'custom.json', '-p', 'hi'], root)).toMatchObject({
+      passthroughAgyArgs: ['--settings', 'custom.json', '-p', 'hi'],
+    });
+
+    expect(parseCliArgs(['--sandbox', '--log-file', '/tmp/agy.log', '--project', 'my-proj', '--cwd', root], root)).toMatchObject({
+      logFile: '/tmp/agy.log',
+      project: 'my-proj',
+      cwd: root,
+    });
+    expect(parseCliArgs(['--new-project', '--cwd', root], root)).toMatchObject({
+      newProject: true,
+    });
+
+    const argsWithSandbox = buildFallbackAgyArgs(parseCliArgs(['--sandbox', '--log-file', '/tmp/a.log', '--add-dir', extra], root));
+    expect(argsWithSandbox).toContain('--sandbox');
+    expect(argsWithSandbox).toContain('--log-file');
+    expect(argsWithSandbox).toContain('/tmp/a.log');
+    expect(argsWithSandbox).toContain('--add-dir');
+
+    expect(() => parseCliArgs(['--dangerously-skip-permissions'], root)).toThrow('--dangerously-skip-permissions');
+  });
 });

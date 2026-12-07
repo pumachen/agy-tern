@@ -40,9 +40,16 @@ export interface ResourceAttachment {
   mimeType?: string;
 }
 
+export interface AvailableModelInfo {
+  modelId: string;
+  name: string;
+  description?: string | null;
+}
+
 export interface AgentMetadata {
   configOptions: SessionConfigOption[];
   availableCommands: AvailableCommand[];
+  availableModels?: readonly AvailableModelInfo[];
   usage?: UsageUpdate;
   tier?: AccountTier;
 }
@@ -80,9 +87,11 @@ export interface AgentSession {
     readonly listSessions: boolean;
     readonly loadSession: boolean;
     readonly resumeSession?: boolean;
+    readonly forkSession?: boolean;
     readonly closeSession?: boolean;
     readonly additionalDirectories?: boolean;
     readonly appendSystemPrompt?: boolean;
+    readonly autoReview?: boolean;
   };
   readonly promptCapabilities?: {
     readonly image: boolean;
@@ -92,6 +101,7 @@ export interface AgentSession {
   newSession(): Promise<void>;
   loadSession(sessionId: string): Promise<void>;
   resumeSession?(sessionId: string): Promise<void>;
+  forkSession?(sessionId?: string): Promise<string>;
   closeSession?(sessionId: string): Promise<void>;
   setConfigOption(configId: string, value: string | boolean): Promise<void>;
   prompt(text: string, images?: readonly ImageAttachment[], resources?: readonly ResourceAttachment[]): Promise<string>;
@@ -114,6 +124,10 @@ export interface AgentOptions {
   additionalDirectories?: readonly string[];
   agentName?: string;
   appendSystemPrompt?: string;
+  logFile?: string;
+  startupTimeoutMs?: number;
+  sessionRequestTimeoutMs?: number;
+  listSessionsTimeoutMs?: number;
 }
 
 export function terminalLoginProblem(method: AuthMethodTerminal): string | undefined {

@@ -2,6 +2,7 @@ import { execFile, spawn } from 'node:child_process';
 import { existsSync, realpathSync } from 'node:fs';
 import { isAbsolute, resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
+import { buildSpawnSpec } from './platform';
 
 const execFileAsync = promisify(execFile);
 
@@ -61,10 +62,12 @@ function runTernSubcommand(
   target?: string,
 ): Promise<TernOpenResult> {
   return new Promise(resolvePromise => {
-    const child = spawn(ternPath, args, {
+    const spec = buildSpawnSpec(ternPath, args);
+    const child = spawn(spec.command, spec.args, {
       cwd,
       stdio: ['ignore', 'ignore', 'pipe'],
       windowsHide: true,
+      windowsVerbatimArguments: spec.windowsVerbatimArguments,
     });
     let stderr = '';
     const timer = setTimeout(() => {
@@ -115,7 +118,7 @@ export async function openInTernSplit(
 export async function runCommandInTernSplit(
   cwd: string,
   command: string,
-  options: { mode?: 'right' | 'down'; block?: string; ternBin?: string } = {},
+  options: { mode?: 'right' | 'down'; block?: string; ternBin?: string; platform?: NodeJS.Platform } = {},
 ): Promise<TernOpenResult> {
   const cleaned = command.trim();
   if (!cleaned || cleaned.includes('\0') || cleaned.length > 8_000) {
@@ -128,14 +131,18 @@ export async function runCommandInTernSplit(
   const mode = options.mode ?? 'right';
   const block = options.block?.trim() || process.env.TERN_PANE?.trim() || '@focused';
   const workdir = resolve(cwd);
-  const args = ['split', block, mode, '--cwd', workdir, '--keep-open', '--', '/bin/sh', '-lc', cleaned];
+  const platform = options.platform ?? process.platform;
+  const shellCmd = platform === 'win32'
+    ? [Bun.which('pwsh.exe') ?? 'powershell.exe', '-NoLogo', '-Command', cleaned]
+    : ['/bin/sh', '-lc', cleaned];
+  const args = ['split', block, mode, '--cwd', workdir, '--keep-open', '--', ...shellCmd];
   return runTernSubcommand(ternPath, args, workdir, '`tern split` timed out.', cleaned);
 }
 
 /** Launch the official `agy` CLI side-by-side inside a Tern split pane (for `/plugin` OAuth sign-in) without closing agy-tern. */
 export async function openOfficialAgyInTernSplit(
   cwd: string,
-  options: { executable?: string; mode?: 'right' | 'down'; block?: string; ternBin?: string; accountHint?: string } = {},
+  options: { executable?: string; mode?: 'right' | 'down'; block?: string; ternBin?: string; accountHint?: string; platform?: NodeJS.Platform } = {},
 ): Promise<TernOpenResult> {
   const execBin = (options.executable ?? 'agy').trim();
   if (!execBin || execBin.startsWith('-') || /[\0-\u001f\u007f]/.test(execBin)) {
@@ -152,9 +159,22 @@ export async function openOfficialAgyInTernSplit(
   const mode = options.mode ?? 'right';
   const block = options.block?.trim() || process.env.TERN_PANE?.trim() || '@focused';
   const workdir = resolve(cwd);
-  const cmdArgs = account
-    ? ['env', `AGY_ACCOUNT=${account}`, execBin, '--sandbox']
-    : [execBin, '--sandbox'];
+  const platform = options.platform ?? process.platform;
+  let cmdArgs: string[];
+  if (platform === 'win32') {
+    if (account) {
+      const psEscapedExec = execBin.replace(/'/g, "''");
+      const psEscapedAccount = account.replace(/'/g, "''");
+      cmdArgs = ['powershell.exe', '-NoLogo', '-Command', `$env:AGY_ACCOUNT='${psEscapedAccount}'; & '${psEscapedExec}' --sandbox`];
+    } else {
+      const spec = buildSpawnSpec(execBin, ['--sandbox'], { platform });
+      cmdArgs = [spec.command, ...spec.args];
+    }
+  } else {
+    cmdArgs = account
+      ? ['env', `AGY_ACCOUNT=${account}`, execBin, '--sandbox']
+      : [execBin, '--sandbox'];
+  }
   const args = ['split', block, mode, '--cwd', workdir, '--', ...cmdArgs];
   return runTernSubcommand(ternPath, args, workdir, '`tern split` timed out.', `${execBin} --sandbox`);
 }
@@ -208,10 +228,12 @@ export function startAgyMicServe(
   if (!/^127\.0\.0\.1:\d{2,5}$/.test(cleanAddr)) {
     throw new Error('`agy mic-serve` must bind strictly to loopback 127.0.0.1:<port>.');
   }
-  const child = spawn(executable, ['mic-serve', '--addr', cleanAddr], {
+  const spec = buildSpawnSpec(executable, ['mic-serve', '--addr', cleanAddr]);
+  const child = spawn(spec.command, spec.args, {
     cwd,
     stdio: ['ignore', 'ignore', 'ignore'],
     windowsHide: true,
+    windowsVerbatimArguments: spec.windowsVerbatimArguments,
   });
   let alive = true;
   child.once('exit', code => {
@@ -278,6 +300,32 @@ export function sendTerminalAttention(
 ): boolean {
   if (!stream.isTTY) return false;
   const seq = buildAttentionSequence(title, body);
+  if (!seq) return false;
+  stream.write(seq);
+  return true;
+}
+
+/** Build an OSC 0 terminal pane/tab title sequence with control characters stripped. */
+export function buildPaneTitleSequence(title: string, maxChars = 120): string {
+  if (maxChars <= 0) return '';
+  const cleaned = title
+    .toWellFormed()
+    .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return '';
+  const chars = Array.from(cleaned);
+  const bounded = chars.length > maxChars ? chars.slice(0, maxChars).join('').trimEnd() : cleaned;
+  return bounded ? `\x1b]0;${bounded}\x07` : '';
+}
+
+/** Emit an OSC 0 terminal pane/tab title when attached to an interactive TTY. */
+export function emitPaneTitle(
+  title: string,
+  stream: { isTTY?: boolean; write(data: string): unknown } = process.stdout,
+): boolean {
+  if (!stream.isTTY) return false;
+  const seq = buildPaneTitleSequence(title);
   if (!seq) return false;
   stream.write(seq);
   return true;
@@ -365,6 +413,10 @@ export async function openExternalUrl(
     if (platform === 'darwin') {
       if (!hasCmd('open')) return { ok: false, error: '`open` command not found.' };
       await exec('open', [url]);
+      return { ok: true, target: url };
+    }
+    if (platform === 'win32') {
+      await exec('rundll32.exe', ['url.dll,FileProtocolHandler', url]);
       return { ok: true, target: url };
     }
     if (hasCmd('xdg-open')) {

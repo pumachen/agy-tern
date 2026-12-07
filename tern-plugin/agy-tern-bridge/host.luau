@@ -19,11 +19,11 @@ local function path_basename(path: string?): string
 	if not path or path == "" then
 		return "workspace"
 	end
-	local cleaned = string.gsub(path, "/+$", "")
+	local cleaned = string.gsub(path, "[/\\]+$", "")
 	if cleaned == "" then
 		return "/"
 	end
-	return string.match(cleaned, "([^/]+)$") or cleaned
+	return string.match(cleaned, "([^/\\]+)$") or cleaned
 end
 
 local function is_agy_pane(p: any): boolean

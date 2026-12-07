@@ -1,9 +1,9 @@
 #!/usr/bin/env bun
 import { existsSync, lstatSync, readFileSync, readlinkSync, statSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { spawn } from 'node:child_process';
 import { buildFallbackAgyArgs, CLI_HELP, parseCliArgs } from './cli-args';
+import { buildSpawnSpec, defaultTernConfigDir, shouldDropToShellOnQuit, spawnInteractiveShell } from './platform';
 import type { ChatLaunchState } from './ui';
 import { mergeLaunchWithWorkspaceProfile, WorkspaceProfilesStore } from './workspace-profiles';
 
@@ -15,47 +15,64 @@ interface ProbeOutput {
 }
 
 async function runProbe(bin: string, args: readonly string[], cwd: string, timeoutMs: number): Promise<ProbeOutput> {
-  let proc: ReturnType<typeof Bun.spawn>;
-  try {
-    proc = Bun.spawn([bin, ...args], {
-      cwd,
-      stdout: 'pipe',
-      stderr: 'pipe',
-    });
-  } catch (error) {
-    return {
-      status: null,
-      stdout: '',
-      stderr: '',
-      error: error instanceof Error ? error : new Error(String(error)),
+  const spec = buildSpawnSpec(bin, args);
+  return await new Promise<ProbeOutput>(resolvePromise => {
+    let settled = false;
+    const finish = (output: ProbeOutput): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolvePromise(output);
     };
-  }
-  let timedOut = false;
-  const timer = setTimeout(() => {
-    timedOut = true;
-    try { proc.kill(); } catch {}
-  }, timeoutMs);
-  timer.unref?.();
-  try {
-    const [status, stdout, stderr] = await Promise.all([
-      proc.exited,
-      proc.stdout && typeof proc.stdout !== 'number' ? new Response(proc.stdout).text() : Promise.resolve(''),
-      proc.stderr && typeof proc.stderr !== 'number' ? new Response(proc.stderr).text() : Promise.resolve(''),
-    ]);
-    if (timedOut) {
-      return { status: null, stdout, stderr, error: new Error(`Command timed out after ${timeoutMs}ms: ${bin} ${args.join(' ')}`) };
+
+    let proc: ReturnType<typeof spawn>;
+    try {
+      proc = spawn(spec.command, [...spec.args], {
+        cwd,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        windowsVerbatimArguments: spec.windowsVerbatimArguments,
+        windowsHide: true,
+      });
+    } catch (error) {
+      finish({
+        status: null,
+        stdout: '',
+        stderr: '',
+        error: error instanceof Error ? error : new Error(String(error)),
+      });
+      return;
     }
-    return { status, stdout, stderr };
-  } catch (error) {
-    return {
-      status: null,
-      stdout: '',
-      stderr: '',
-      error: error instanceof Error ? error : new Error(String(error)),
-    };
-  } finally {
-    clearTimeout(timer);
-  }
+
+    let stdout = '';
+    let stderr = '';
+    proc.stdout?.setEncoding('utf8');
+    proc.stderr?.setEncoding('utf8');
+    proc.stdout?.on('data', chunk => { stdout += chunk; });
+    proc.stderr?.on('data', chunk => { stderr += chunk; });
+
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      try { proc.kill('SIGTERM'); } catch {}
+    }, timeoutMs);
+    timer.unref?.();
+
+    proc.once('error', error => {
+      finish({ status: null, stdout, stderr, error });
+    });
+    proc.once('close', status => {
+      if (timedOut) {
+        finish({
+          status: null,
+          stdout,
+          stderr,
+          error: new Error(`Command timed out after ${timeoutMs}ms: ${bin} ${args.join(' ')}`),
+        });
+        return;
+      }
+      finish({ status, stdout, stderr });
+    });
+  });
 }
 
 async function probeVersionLine(bin: string, args: readonly string[], cwd: string): Promise<string | undefined> {
@@ -65,7 +82,11 @@ async function probeVersionLine(bin: string, args: readonly string[], cwd: strin
 }
 
 function detectClipboardCommand(): string | undefined {
-  const candidates = process.platform === 'darwin' ? ['pbcopy'] : ['wl-copy', 'xclip', 'xsel'];
+  const candidates = process.platform === 'win32'
+    ? ['powershell.exe', 'pwsh.exe', 'clip.exe']
+    : process.platform === 'darwin'
+      ? ['pbcopy']
+      : ['wl-copy', 'xclip', 'xsel'];
   for (const cmd of candidates) {
     const found = Bun.which(cmd);
     if (found) return found;
@@ -74,11 +95,13 @@ function detectClipboardCommand(): string | undefined {
 }
 
 function detectClipboardPasteCommand(): string | undefined {
-  const candidates = process.platform === 'darwin'
-    ? ['pngpaste', 'osascript']
-    : process.env.WAYLAND_DISPLAY
-      ? ['wl-paste', 'xclip', 'powershell.exe']
-      : ['xclip', 'wl-paste', 'powershell.exe'];
+  const candidates = process.platform === 'win32'
+    ? ['powershell.exe', 'pwsh.exe']
+    : process.platform === 'darwin'
+      ? ['pngpaste', 'osascript']
+      : process.env.WAYLAND_DISPLAY
+        ? ['wl-paste', 'xclip', 'powershell.exe']
+        : ['xclip', 'wl-paste', 'powershell.exe'];
   for (const cmd of candidates) {
     const found = Bun.which(cmd);
     if (found) return found;
@@ -106,8 +129,7 @@ function inspectTernIntegration(): {
   bridgePluginPath: string;
   agentCommand?: string;
 } {
-  const xdgConfig = process.env.XDG_CONFIG_HOME;
-  const configDir = join(xdgConfig && isAbsolute(xdgConfig) ? xdgConfig : join(homedir(), '.config'), 'tern');
+  const configDir = defaultTernConfigDir();
   const bridgePluginPath = join(configDir, 'plugins', 'agy-tern-bridge', 'plugin.toml');
   const bridgePluginInstalled = existsSync(bridgePluginPath);
   let agentCommand: string | undefined;
@@ -150,6 +172,33 @@ async function main(): Promise<void> {
   const executable = Bun.which(parsed.agy ?? 'agy');
   if (!executable) throw new Error('Official agy executable not found. Install Antigravity CLI or pass --agy /path/to/agy.');
 
+  const runOfficialAgyInteractive = async (args: readonly string[]): Promise<number> => {
+    const spec = buildSpawnSpec(executable, args);
+    const child = spawn(spec.command, spec.args, {
+      cwd: parsed.cwd,
+      stdio: 'inherit',
+      windowsVerbatimArguments: spec.windowsVerbatimArguments,
+    });
+    const forwardInterrupt = (): void => { child.kill('SIGINT'); };
+    const forwardTerminate = (): void => { child.kill('SIGTERM'); };
+    process.on('SIGINT', forwardInterrupt);
+    process.on('SIGTERM', forwardTerminate);
+    try {
+      const done = Promise.withResolvers<number>();
+      child.once('error', done.reject);
+      child.once('exit', (code, signal) => done.resolve(code ?? (signal === 'SIGINT' ? 130 : 1)));
+      return await done.promise;
+    } finally {
+      process.off('SIGINT', forwardInterrupt);
+      process.off('SIGTERM', forwardTerminate);
+    }
+  };
+
+  if (parsed.passthroughAgyArgs) {
+    process.exitCode = await runOfficialAgyInteractive(parsed.passthroughAgyArgs);
+    return;
+  }
+
   if (parsed.doctor) {
     const ternPath = Bun.which('tern');
     const [result, agyVersion, ternVersion] = await Promise.all([
@@ -190,10 +239,10 @@ async function main(): Promise<void> {
       `agy: ${report.agy}${agyVersion ? ` (${agyVersion})` : ''}`,
       'ACP: stdio and sandbox options available',
       `Tern: ${ternPath ? `${ternPath}${ternVersion ? ` (${ternVersion})` : ''}` : 'not on PATH (official agy fallback available)'}`,
-      `Tern bridge plugin: ${ternIntegration.bridgePluginInstalled ? `installed (${ternIntegration.bridgePluginPath})` : 'not installed (optional; install via ./scripts/install.sh)'}`,
+      `Tern bridge plugin: ${ternIntegration.bridgePluginInstalled ? `installed (${ternIntegration.bridgePluginPath})` : `not installed (optional; install via ${process.platform === 'win32' ? 'scripts/install.ps1' : './scripts/install.sh'})`}`,
       ...(ternIntegration.agentCommand ? [`Tern agent_command: ${ternIntegration.agentCommand}`] : []),
-      `Clipboard copy: ${clipboard ?? 'not found (install wl-copy, xclip, or xsel)'}`,
-      `Clipboard image paste: ${clipboardPaste ?? (process.platform === 'darwin' ? 'not found (install pngpaste or ensure osascript is available)' : process.env.WAYLAND_DISPLAY ? 'not found (install wl-clipboard: sudo dnf install wl-clipboard / sudo apt install wl-clipboard)' : 'not found (install xclip: sudo dnf install xclip / sudo apt install xclip)')}`,
+      `Clipboard copy: ${clipboard ?? (process.platform === 'win32' ? 'not found (powershell.exe or clip.exe required)' : 'not found (install wl-copy, xclip, or xsel)')}`,
+      `Clipboard image paste: ${clipboardPaste ?? (process.platform === 'win32' ? 'not found (powershell.exe or pwsh.exe required)' : process.platform === 'darwin' ? 'not found (install pngpaste or ensure osascript is available)' : process.env.WAYLAND_DISPLAY ? 'not found (install wl-clipboard: sudo dnf install wl-clipboard / sudo apt install wl-clipboard)' : 'not found (install xclip: sudo dnf install xclip / sudo apt install xclip)')}`,
       ...(symlink ? [`Launcher: ${symlink.path} -> ${symlink.target} (${symlink.valid ? 'ok' : 'broken'})`] : []),
       `Workspace: ${report.workspace}`,
       'Authentication and OS sandbox enforcement: not checked',
@@ -232,10 +281,17 @@ async function main(): Promise<void> {
       ...(effectiveParsed.additionalDirectories.length ? { additionalDirectories: effectiveParsed.additionalDirectories } : {}),
       ...(effectiveParsed.agentName ? { agentName: effectiveParsed.agentName } : {}),
       ...(effectiveParsed.appendSystemPrompt !== undefined ? { appendSystemPrompt: effectiveParsed.appendSystemPrompt } : {}),
+      ...(effectiveParsed.logFile ? { logFile: effectiveParsed.logFile } : {}),
       ...(Object.keys(initialConfig).length ? { initialConfig } : {}),
     }, launch);
     if (result.kind === 'unavailable') break;
-    if (result.kind === 'quit') return;
+    if (result.kind === 'quit') {
+      if (result.returnToShell && shouldDropToShellOnQuit()) {
+        process.exitCode = undefined;
+        process.exitCode = await spawnInteractiveShell(effectiveParsed.cwd);
+      }
+      return;
+    }
     if (result.kind === 'handoff') {
       const handoffArgs = [
         '--sandbox',
@@ -244,20 +300,7 @@ async function main(): Promise<void> {
         ...(result.previousSessionId ? ['--conversation', result.previousSessionId] : []),
       ];
       console.error(`\n[agy-tern] ${result.reason}. Exit official agy (/exit or Ctrl+C) to return to agy-tern.\n`);
-      const child = spawn(executable, handoffArgs, { cwd: parsed.cwd, stdio: 'inherit' });
-      const forwardInterrupt = (): void => { child.kill('SIGINT'); };
-      const forwardTerminate = (): void => { child.kill('SIGTERM'); };
-      process.on('SIGINT', forwardInterrupt);
-      process.on('SIGTERM', forwardTerminate);
-      try {
-        const done = Promise.withResolvers<number | null>();
-        child.once('error', done.reject);
-        child.once('exit', code => done.resolve(code));
-        await done.promise;
-      } finally {
-        process.off('SIGINT', forwardInterrupt);
-        process.off('SIGTERM', forwardTerminate);
-      }
+      await runOfficialAgyInteractive(handoffArgs);
       process.exitCode = undefined;
       launch = {
         draft: result.draft,
@@ -292,20 +335,7 @@ async function main(): Promise<void> {
   }
 
   console.error('Tern Surface Protocol unavailable; opening the official agy UI.');
-  const child = spawn(executable, buildFallbackAgyArgs(parsed), { cwd: parsed.cwd, stdio: 'inherit' });
-  const forwardInterrupt = (): void => { child.kill('SIGINT'); };
-  const forwardTerminate = (): void => { child.kill('SIGTERM'); };
-  process.on('SIGINT', forwardInterrupt);
-  process.on('SIGTERM', forwardTerminate);
-  try {
-    const completion = Promise.withResolvers<number>();
-    child.once('error', completion.reject);
-    child.once('exit', (code, signal) => completion.resolve(code ?? (signal === 'SIGINT' ? 130 : 1)));
-    process.exitCode = await completion.promise;
-  } finally {
-    process.off('SIGINT', forwardInterrupt);
-    process.off('SIGTERM', forwardTerminate);
-  }
+  process.exitCode = await runOfficialAgyInteractive(buildFallbackAgyArgs(parsed));
 }
 
 main().catch(error => {

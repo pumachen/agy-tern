@@ -28,6 +28,11 @@ import {
   type SessionNotification,
   type UsageUpdate,
 } from '@agentclientprotocol/sdk';
+import {
+  AGENT_METHODS,
+  type ForkSessionRequest,
+  type ForkSessionResponse,
+} from '@agentclientprotocol/sdk/unstable';
 
 const argv = process.argv.slice(2);
 const cwd = process.cwd();
@@ -541,9 +546,16 @@ const connection = agent({ name: 'e2e-protocol-fixture' })
         ? {}
         : {
             loadSession: true,
-            sessionCapabilities: { list: {}, resume: {}, close: {}, additionalDirectories: {} },
+            sessionCapabilities: {
+              list: {},
+              resume: {},
+              close: {},
+              additionalDirectories: {},
+              ...(hasScenario('fork-and-models') ? { fork: {} } : {}),
+            },
           }),
       ...(hasScenario('unsupported-auth') ? {} : { auth: { logout: {} } }),
+      ...(hasScenario('fork-and-models') ? { _meta: { antigravity: { autoReview: true } } } : {}),
       promptCapabilities: hasScenario('no-images')
         ? { image: false, embeddedContext: false }
         : { image: true, embeddedContext: true },
@@ -733,6 +745,15 @@ const connection = agent({ name: 'e2e-protocol-fixture' })
     return {
       sessionId,
       configOptions: initialConfig,
+      ...(hasScenario('fork-and-models') ? {
+        models: {
+          availableModels: [
+            { modelId: 'orchestrator-neon', name: 'Orchestrator (Gemini 4 Neon)', description: 'Planner + Executor' },
+            { modelId: 'gemini-4-neon-high', name: 'Gemini 4 Neon (High)' },
+            { modelId: 'gemini-4-hydrogen-high', name: 'Gemini 4 Hydrogen (High)' },
+          ],
+        },
+      } : {}),
       _meta: { antigravity: { tier: tierMeta } },
     };
   })
@@ -888,6 +909,50 @@ const connection = agent({ name: 'e2e-protocol-fixture' })
     usage = target.usage;
     return { configOptions };
   })
+  .onRequest<ForkSessionRequest, ForkSessionResponse>(
+    AGENT_METHODS.session_fork,
+    raw => raw as ForkSessionRequest,
+    async ({ params, client }) => {
+      logMeta({
+        event: 'session/fork',
+        sessionId: params.sessionId,
+        cwd: params.cwd,
+      });
+      const source = storedSessions.get(params.sessionId);
+      if (!source || params.cwd !== cwd) {
+        throw new RequestError(-32602, 'fixture session not found');
+      }
+      rememberCurrentSession();
+      newRequests += 1;
+      const forkedId = `e2e-session-fork-${newRequests}`;
+      previousSessionId = sessionId;
+      sessionId = forkedId;
+      configOptions = [...source.configOptions];
+      availableCommands = [...source.availableCommands];
+      usage = source.usage;
+      storedSessions.set(forkedId, {
+        info: {
+          sessionId: forkedId,
+          cwd: params.cwd,
+          title: `Fork of ${source.info.title ?? source.info.sessionId}`,
+          updatedAt: '2026-12-06T00:00:00Z',
+        },
+        configOptions,
+        availableCommands,
+        usage,
+        history: [...source.history],
+      });
+      await client.notify(methods.client.session.update, {
+        sessionId: forkedId,
+        update: {
+          sessionUpdate: 'session_info_update',
+          title: `Fork of ${source.info.title ?? source.info.sessionId}`,
+          updatedAt: '2026-12-06T00:00:00Z',
+        },
+      });
+      return { sessionId: forkedId, configOptions };
+    },
+  )
   .onRequest(methods.agent.session.close, async ({ params }) => {
     logMeta({ event: 'session/close', sessionId: params.sessionId });
     if (!storedSessions.has(params.sessionId)) {
@@ -1494,6 +1559,49 @@ const connection = agent({ name: 'e2e-protocol-fixture' })
         rawInput: { path: resolved },
       });
       await text(`Inspected screenshot at \`${target}\` with centered live preview.`);
+    } else if (command === 'demo-update-steps') {
+      await notify({
+        sessionUpdate: 'tool_call',
+        toolCallId: 'upd-steps-1',
+        name: 'update_steps',
+        title: 'Update plan steps',
+        status: 'completed',
+        rawInput: {
+          steps: [
+            { title: 'Inspect codebase', status: 'done' },
+            { title: 'Apply parity patch', status: 'in_progress' },
+            { title: 'Verify build', status: 'pending' },
+          ],
+        },
+        _meta: { antigravity: { autoReview: { decision: 'auto_approved' } } },
+      } as unknown as SessionNotification['update']);
+      await notify({
+        sessionUpdate: 'tool_call',
+        toolCallId: 'rev-tool-1',
+        name: 'read_file',
+        kind: 'read',
+        title: 'Read README.md',
+        status: 'completed',
+        rawInput: { Path: join(cwd, 'README.md') },
+        _meta: { antigravity: { autoReview: { decision: 'auto_approved' } } },
+      } as unknown as SessionNotification['update']);
+      await notify({
+        sessionUpdate: 'tool_call',
+        toolCallId: 'sub-a-1',
+        name: 'invoke_subagent',
+        title: 'Invoke Scanner',
+        status: 'completed',
+        rawInput: { Role: 'Code Scanner', TypeName: 'research', Prompt: 'Scan entrypoints' },
+      });
+      await notify({
+        sessionUpdate: 'tool_call',
+        toolCallId: 'sub-a-2',
+        name: 'invoke_subagent',
+        title: 'Invoke Reviewer',
+        status: 'completed',
+        rawInput: { Role: 'Test Reviewer', TypeName: 'research', Prompt: 'Check test coverage' },
+      });
+      await text('Updated steps and delegated 2 subagents.');
     } else if (command === 'demo-code') {
       await notify({
         sessionUpdate: 'tool_call',

@@ -265,3 +265,38 @@ export function draftKey(draft: Draft, key: Key, options?: DraftKeyOptions): { d
   if (key.text) return insert(key.text);
   return unchanged;
 }
+
+/** Rapid-step grace window (ms) after opening/stepping prompt history via Up/Down. */
+export const PROMPT_HISTORY_STEP_GRACE_MS = 1_200;
+
+/**
+ * Decide whether pressing Up (-1) or Down (1) should step to another history entry instead of
+ * moving the caret vertically inside the current multi-line draft.
+ *
+ * Within `graceMs` of the previous history step, consecutive Up/Down taps immediately cycle
+ * across multi-line history entries; once the timer elapses (or the user edits/moves horizontally),
+ * Up/Down moves line-by-line until reaching the first/last visual row.
+ */
+export function shouldStepPromptHistory(input: {
+  readonly direction: -1 | 1;
+  readonly draft: Draft;
+  readonly historyIndex: number | undefined;
+  readonly historySteppedAt: number | undefined;
+  readonly now: number;
+  readonly wrapWidth: number;
+  readonly graceMs?: number;
+}): boolean {
+  const grace = input.graceMs ?? PROMPT_HISTORY_STEP_GRACE_MS;
+  const withinGrace =
+    input.historyIndex !== undefined &&
+    input.historySteppedAt !== undefined &&
+    input.historySteppedAt > 0 &&
+    input.now - input.historySteppedAt <= grace;
+  if (input.direction === -1) {
+    if (input.draft.text === '') return true;
+    if (input.historyIndex === undefined) return false;
+    return withinGrace || isCursorOnFirstRow(input.draft.text, input.draft.cursor, input.wrapWidth);
+  }
+  if (input.historyIndex === undefined) return false;
+  return withinGrace || isCursorOnLastRow(input.draft.text, input.draft.cursor, input.wrapWidth);
+}

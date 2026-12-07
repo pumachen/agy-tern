@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { realpathSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
+import { buildSpawnSpec } from './platform';
 import type { Readable, Writable } from 'node:stream';
 import { stripVTControlCharacters } from 'node:util';
 import {
@@ -24,12 +25,32 @@ import {
   type SessionNotification,
   type SetSessionConfigOptionRequest,
 } from '@agentclientprotocol/sdk';
-import type { AccountTier, AgentAuthentication, AgentEvents, AgentMetadata, AgentOptions, AgentSession, ElicitationPrompt, ImageAttachment, ListSessionsOptions, ResourceAttachment } from './contracts';
+import {
+  AGENT_METHODS,
+  type ForkSessionRequest,
+  type ForkSessionResponse,
+  type SessionCapabilities as UnstableSessionCapabilities,
+} from '@agentclientprotocol/sdk/unstable';
+import type {
+  AccountTier,
+  AgentAuthentication,
+  AgentEvents,
+  AgentMetadata,
+  AgentOptions,
+  AgentSession,
+  AvailableModelInfo,
+  ElicitationPrompt,
+  ImageAttachment,
+  ListSessionsOptions,
+  ResourceAttachment,
+} from './contracts';
 import pkg from '../package.json';
 
-const STARTUP_TIMEOUT_MS = 30_000;
+const STARTUP_TIMEOUT_MS = 90_000;
 const CANCEL_WRITE_TIMEOUT_MS = 1_000;
-const SESSION_REQUEST_TIMEOUT_MS = 30_000;
+const SESSION_REQUEST_IDLE_TIMEOUT_MS = 60_000;
+const SESSION_REQUEST_MAX_TIMEOUT_MS = 180_000;
+const LIST_SESSIONS_TIMEOUT_MS = 60_000;
 const SHUTDOWN_GRACE_MS = 500;
 const TERMINATE_TIMEOUT_MS = 1_000;
 const AUTH_HELP = 'Authenticate with the official CLI using `agy acp --login` or interactive `agy`, then try again.';
@@ -164,11 +185,15 @@ export async function connectAgent(options: AgentOptions, events: AgentEvents): 
     '--sandbox',
     ...extraDirs.flatMap(dir => ['--add-dir', dir]),
     ...(options.agentName ? ['--agent', options.agentName] : []),
+    ...(options.logFile ? ['--log-file', options.logFile] : []),
   ];
-  const child = spawn(executable, acpArgs, {
+  const spec = buildSpawnSpec(executable, acpArgs);
+  const child = spawn(spec.command, spec.args, {
     cwd,
     stdio: ['pipe', 'pipe', 'pipe'],
     detached: processGroup,
+    windowsHide: true,
+    windowsVerbatimArguments: spec.windowsVerbatimArguments,
   });
   const ended = Promise.withResolvers<void>();
   const permissions = new Map<string, (optionId: string | null) => void>();
@@ -185,15 +210,23 @@ export async function connectAgent(options: AgentOptions, events: AgentEvents): 
   let cancellation: Promise<void> | undefined;
   let configMutation: Promise<void> | undefined;
   let lifecycleMutation: Promise<void> | undefined;
+  let activeSessionRequestTouch: (() => void) | undefined;
+  let currentStartupStage: 'spawning' | 'initializing' | 'opening_session' = 'spawning';
+  const startupTimeoutMs = Math.max(1_000, options.startupTimeoutMs ?? STARTUP_TIMEOUT_MS);
+  const sessionRequestIdleMs = Math.max(1_000, options.sessionRequestTimeoutMs ?? SESSION_REQUEST_IDLE_TIMEOUT_MS);
+  const sessionRequestMaxMs = Math.max(sessionRequestIdleMs * 3, SESSION_REQUEST_MAX_TIMEOUT_MS);
+  const listSessionsTimeoutMs = Math.max(1_000, options.listSessionsTimeoutMs ?? LIST_SESSIONS_TIMEOUT_MS);
   const startupSession: PendingSession = { updates: [] };
   let pendingSession: PendingSession | undefined = startupSession;
   let capabilities: AgentSession['capabilities'] = {
     listSessions: false,
     loadSession: false,
     resumeSession: false,
+    forkSession: false,
     closeSession: false,
     additionalDirectories: false,
     appendSystemPrompt: false,
+    autoReview: false,
   };
   let promptCapabilities: NonNullable<AgentSession['promptCapabilities']> = Object.freeze({
     image: false,
@@ -273,6 +306,7 @@ export async function connectAgent(options: AgentOptions, events: AgentEvents): 
     if (pendingSession) {
       if (!pendingSession.targetId || notification.sessionId === pendingSession.targetId) {
         pendingSession.updates.push(notification);
+        activeSessionRequestTouch?.();
       }
       return;
     }
@@ -293,6 +327,36 @@ export async function connectAgent(options: AgentOptions, events: AgentEvents): 
     return (systemPrompt as Record<string, unknown>).append === true;
   }
 
+  function supportsAutoReview(agentCapabilities: unknown): boolean {
+    if (typeof agentCapabilities !== 'object' || agentCapabilities === null) return false;
+    const meta = (agentCapabilities as Record<string, unknown>)._meta;
+    if (typeof meta !== 'object' || meta === null) return false;
+    const antigravity = (meta as Record<string, unknown>).antigravity;
+    if (typeof antigravity !== 'object' || antigravity === null) return false;
+    return (antigravity as Record<string, unknown>).autoReview === true;
+  }
+
+  function parseAvailableModels(response: unknown): readonly AvailableModelInfo[] | undefined {
+    if (typeof response !== 'object' || response === null) return undefined;
+    const models = (response as Record<string, unknown>).models;
+    if (typeof models !== 'object' || models === null) return undefined;
+    const list = (models as Record<string, unknown>).availableModels;
+    if (!Array.isArray(list)) return undefined;
+    const parsed: AvailableModelInfo[] = [];
+    for (const item of list) {
+      if (typeof item !== 'object' || item === null) continue;
+      const rec = item as Record<string, unknown>;
+      if (typeof rec.modelId === 'string' && typeof rec.name === 'string') {
+        parsed.push({
+          modelId: rec.modelId,
+          name: rec.name,
+          ...(typeof rec.description === 'string' || rec.description === null ? { description: rec.description } : {}),
+        });
+      }
+    }
+    return parsed.length ? parsed : undefined;
+  }
+
   function parseTier(meta: unknown): AccountTier | undefined {
     if (typeof meta !== 'object' || meta === null || !('antigravity' in meta)) return undefined;
     const antigravity = (meta as Record<string, unknown>).antigravity;
@@ -307,10 +371,22 @@ export async function connectAgent(options: AgentOptions, events: AgentEvents): 
     };
   }
 
-  function commitSession(targetId: string, configOptions: SessionConfigOption[], staged: PendingSession, tier?: AccountTier): void {
+  function commitSession(
+    targetId: string,
+    configOptions: SessionConfigOption[],
+    staged: PendingSession,
+    tier?: AccountTier,
+    availableModels?: readonly AvailableModelInfo[],
+  ): void {
     assertOpen();
     const updates = staged.updates.filter((notification) => notification.sessionId === targetId);
-    let nextMetadata: AgentMetadata = { configOptions, availableCommands: [], ...(tier ? { tier } : {}) };
+    const resolvedModels = availableModels ?? metadata.availableModels;
+    let nextMetadata: AgentMetadata = {
+      configOptions,
+      availableCommands: [],
+      ...(tier ? { tier } : {}),
+      ...(resolvedModels ? { availableModels: resolvedModels } : {}),
+    };
     for (const notification of updates) {
       const changes = metadataChanges(notification, nextMetadata.configOptions);
       if (changes) nextMetadata = { ...nextMetadata, ...changes };
@@ -436,8 +512,14 @@ export async function connectAgent(options: AgentOptions, events: AgentEvents): 
   });
 
   const startupTimer = setTimeout(() => {
-    disconnect(new Error('Antigravity ACP startup timed out after 30 seconds during initialize/session/new.'));
-  }, STARTUP_TIMEOUT_MS);
+    const secs = Math.round(startupTimeoutMs / 1_000);
+    const stageDetail = currentStartupStage === 'opening_session'
+      ? 'opening session (MCP servers or workspace initialization may be slow)'
+      : currentStartupStage === 'initializing'
+        ? 'ACP initialize handshake'
+        : 'spawning agy process';
+    disconnect(new Error(`Antigravity ACP startup timed out after ${secs}s during ${stageDetail}.`));
+  }, startupTimeoutMs);
   options.signal?.addEventListener('abort', onAbort, { once: true });
   if (options.signal?.aborted) onAbort();
 
@@ -517,6 +599,7 @@ export async function connectAgent(options: AgentOptions, events: AgentEvents): 
     }, { once: true });
     if (connection.signal.aborted) disconnect(connection.signal.reason);
     assertOpen();
+    currentStartupStage = 'initializing';
     events.connectionStage?.('initializing');
     const initialized = await connection.agent.request(methods.agent.initialize, {
       protocolVersion: PROTOCOL_VERSION,
@@ -536,13 +619,16 @@ export async function connectAgent(options: AgentOptions, events: AgentEvents): 
     if (initialized?.protocolVersion !== PROTOCOL_VERSION) {
       throw new Error(`Unsupported Antigravity ACP protocol version: ${initialized?.protocolVersion}; expected ${PROTOCOL_VERSION}.`);
     }
+    const sessionCaps = initialized.agentCapabilities?.sessionCapabilities as UnstableSessionCapabilities | undefined;
     capabilities = Object.freeze({
-      listSessions: initialized.agentCapabilities?.sessionCapabilities?.list != null,
+      listSessions: sessionCaps?.list != null,
       loadSession: initialized.agentCapabilities?.loadSession === true,
-      resumeSession: initialized.agentCapabilities?.sessionCapabilities?.resume != null,
-      closeSession: initialized.agentCapabilities?.sessionCapabilities?.close != null,
-      additionalDirectories: initialized.agentCapabilities?.sessionCapabilities?.additionalDirectories != null,
+      resumeSession: sessionCaps?.resume != null,
+      forkSession: sessionCaps?.fork != null,
+      closeSession: sessionCaps?.close != null,
+      additionalDirectories: sessionCaps?.additionalDirectories != null,
       appendSystemPrompt: supportsSystemPromptAppend(initialized.agentCapabilities),
+      autoReview: supportsAutoReview(initialized.agentCapabilities),
     });
     promptCapabilities = Object.freeze({
       image: initialized.agentCapabilities?.promptCapabilities?.image === true,
@@ -557,6 +643,7 @@ export async function connectAgent(options: AgentOptions, events: AgentEvents): 
     const systemPromptMetaParam = capabilities.appendSystemPrompt && options.appendSystemPrompt
       ? { _meta: { antigravity: { systemPrompt: { append: options.appendSystemPrompt } } } }
       : {};
+    currentStartupStage = 'opening_session';
     events.connectionStage?.('opening_session');
     const session = await connection.agent.request(methods.agent.session.new, {
       cwd,
@@ -567,7 +654,7 @@ export async function connectAgent(options: AgentOptions, events: AgentEvents): 
     if (typeof session?.sessionId !== 'string' || !session.sessionId) {
       throw new Error('Invalid Antigravity ACP session/new response: missing sessionId.');
     }
-    commitSession(session.sessionId, session.configOptions ?? [], startupSession, parseTier(session._meta));
+    commitSession(session.sessionId, session.configOptions ?? [], startupSession, parseTier(session._meta), parseAvailableModels(session));
   } catch (cause) {
     const error = failure ?? explainError(cause, stderrTail);
     disconnect(error);
@@ -579,22 +666,65 @@ export async function connectAgent(options: AgentOptions, events: AgentEvents): 
 
   const agentConnection = connection;
 
-  async function sessionRequest<T>(request: (requestOptions: SendRequestOptions) => Promise<T>): Promise<T> {
+  async function sessionRequest<T>(
+    request: (requestOptions: SendRequestOptions) => Promise<T>,
+    opts?: {
+      disconnectOnTimeout?: boolean;
+      idleTimeoutMs?: number;
+      maxTimeoutMs?: number;
+      trackProgress?: boolean;
+      label?: string;
+    },
+  ): Promise<T> {
+    const idleTimeoutMs = opts?.idleTimeoutMs ?? sessionRequestIdleMs;
+    const maxTimeoutMs = Math.max(idleTimeoutMs, opts?.maxTimeoutMs ?? sessionRequestMaxMs);
+    const disconnectOnTimeout = opts?.disconnectOnTimeout ?? true;
+    const label = opts?.label ?? 'session lifecycle request';
     const controller = new AbortController();
     const deadline = Promise.withResolvers<never>();
-    const timer = setTimeout(() => {
-      const error = new Error('Antigravity ACP session lifecycle request timed out after 30 seconds.');
+    let idleTimer: ReturnType<typeof setTimeout> | undefined;
+    let settled = false;
+
+    const failTimeout = (reason: string): void => {
+      if (settled) return;
+      settled = true;
+      const error = new Error(reason);
       deadline.reject(error);
       controller.abort(error);
-      disconnect(error);
-    }, SESSION_REQUEST_TIMEOUT_MS);
+      if (disconnectOnTimeout) disconnect(error);
+    };
+
+    const armIdleTimer = (): void => {
+      if (idleTimer) clearTimeout(idleTimer);
+      if (settled) return;
+      idleTimer = setTimeout(() => {
+        failTimeout(`Antigravity ACP ${label} timed out after ${Math.round(idleTimeoutMs / 1_000)}s of inactivity.`);
+      }, idleTimeoutMs);
+    };
+
+    armIdleTimer();
+    const maxTimer = maxTimeoutMs > idleTimeoutMs
+      ? setTimeout(() => {
+        failTimeout(`Antigravity ACP ${label} exceeded ${Math.round(maxTimeoutMs / 1_000)}s maximum duration.`);
+      }, maxTimeoutMs)
+      : undefined;
+    const prevTouch = activeSessionRequestTouch;
+    if (opts?.trackProgress) {
+      activeSessionRequestTouch = () => {
+        if (!settled) armIdleTimer();
+      };
+    }
+
     try {
       return await Promise.race([
         request({ cancellationSignal: controller.signal, stopWaitingOnCancel: true }),
         deadline.promise,
       ]);
     } finally {
-      clearTimeout(timer);
+      settled = true;
+      if (idleTimer) clearTimeout(idleTimer);
+      if (maxTimer) clearTimeout(maxTimer);
+      if (opts?.trackProgress) activeSessionRequestTouch = prevTouch;
     }
   }
 
@@ -607,11 +737,19 @@ export async function connectAgent(options: AgentOptions, events: AgentEvents): 
       ? (cursor === undefined ? {} : { cursor })
       : (cursor === undefined ? { cwd } : { cwd, cursor });
     try {
-      const response = await sessionRequest((requestOptions) => agentConnection.agent.request(
-        methods.agent.session.list,
-        params,
-        requestOptions,
-      ));
+      const response = await sessionRequest(
+        (requestOptions) => agentConnection.agent.request(
+          methods.agent.session.list,
+          params,
+          requestOptions,
+        ),
+        {
+          disconnectOnTimeout: false,
+          idleTimeoutMs: listSessionsTimeoutMs,
+          maxTimeoutMs: listSessionsTimeoutMs,
+          label: 'session/list',
+        },
+      );
       if (!Array.isArray(response?.sessions)) {
         throw new Error('Invalid Antigravity ACP session/list response: missing sessions.');
       }
@@ -659,12 +797,12 @@ export async function connectAgent(options: AgentOptions, events: AgentEvents): 
         const response = await agentConnection.agent.request(methods.agent.session.load, {
           sessionId: targetId, cwd, mcpServers: [], ...addDirParam, ...systemPromptMetaParam,
         }, requestOptions);
-        commitSession(targetId, response?.configOptions ?? [], staged, parseTier(response?._meta));
+        commitSession(targetId, response?.configOptions ?? [], staged, parseTier(response?._meta), parseAvailableModels(response));
       } else if (mode === 'resume' && targetId !== undefined) {
         const response = await agentConnection.agent.request(methods.agent.session.resume, {
           sessionId: targetId, cwd, mcpServers: [], ...addDirParam, ...systemPromptMetaParam,
         }, requestOptions);
-        commitSession(targetId, response?.configOptions ?? [], staged, parseTier(response?._meta));
+        commitSession(targetId, response?.configOptions ?? [], staged, parseTier(response?._meta), parseAvailableModels(response));
       } else {
         const response = await agentConnection.agent.request(methods.agent.session.new, {
           cwd, mcpServers: [], ...addDirParam, ...systemPromptMetaParam,
@@ -672,8 +810,11 @@ export async function connectAgent(options: AgentOptions, events: AgentEvents): 
         if (typeof response?.sessionId !== 'string' || !response.sessionId) {
           throw new Error('Invalid Antigravity ACP session/new response: missing sessionId.');
         }
-        commitSession(response.sessionId, response.configOptions ?? [], staged, parseTier(response?._meta));
+        commitSession(response.sessionId, response.configOptions ?? [], staged, parseTier(response?._meta), parseAvailableModels(response));
       }
+    }, {
+      trackProgress: mode === 'load',
+      label: mode === 'load' ? 'session/load' : mode === 'resume' ? 'session/resume' : 'session/new',
     }).catch((cause: unknown) => {
       throw failure ?? explainError(cause, stderrTail);
     }).finally(() => {
@@ -681,6 +822,63 @@ export async function connectAgent(options: AgentOptions, events: AgentEvents): 
       lifecycleMutation = undefined;
     });
     return lifecycleMutation;
+  }
+
+  function forkSession(sourceId = sessionId): Promise<string> {
+    try {
+      assertOpen();
+      if (!capabilities.forkSession) throw new Error('Antigravity ACP does not support forking sessions.');
+      if (!sourceId) throw new Error('An Antigravity session id is required.');
+      if (activePrompt) throw new Error('An Antigravity prompt is already running. Cancel it or wait before forking sessions.');
+      if (cancellation) throw new Error('Antigravity cancellation is still in progress.');
+      if (configMutation) throw new Error('Antigravity configuration is still being changed.');
+      if (lifecycleMutation) throw new Error('An Antigravity session lifecycle operation is already running.');
+      if (permissions.size) throw new Error('An Antigravity permission request is still awaiting an answer.');
+      if (elicitations.size) throw new Error('An Antigravity follow-up question is still awaiting an answer.');
+    } catch (error) {
+      return Promise.reject(error);
+    }
+    const staged: PendingSession = { updates: [] };
+    pendingSession = staged;
+    const addDirParam = capabilities.additionalDirectories && extraDirs.length ? { additionalDirectories: extraDirs } : {};
+    const systemPromptMetaParam = capabilities.appendSystemPrompt && options.appendSystemPrompt
+      ? { _meta: { antigravity: { systemPrompt: { append: options.appendSystemPrompt } } } }
+      : {};
+    const forkTask = sessionRequest(async (requestOptions) => {
+      const params = {
+        sessionId: sourceId,
+        cwd,
+        mcpServers: [],
+        ...addDirParam,
+        ...systemPromptMetaParam,
+      } as ForkSessionRequest;
+      const response = await agentConnection.agent.request<ForkSessionResponse, ForkSessionRequest>(
+        AGENT_METHODS.session_fork,
+        params,
+        requestOptions,
+      );
+      if (typeof response?.sessionId !== 'string' || !response.sessionId) {
+        throw new Error('Invalid Antigravity ACP session/fork response: missing sessionId.');
+      }
+      staged.targetId = response.sessionId;
+      commitSession(
+        response.sessionId,
+        response.configOptions ?? metadata.configOptions,
+        staged,
+        parseTier(response._meta) ?? metadata.tier,
+        parseAvailableModels(response),
+      );
+      return response.sessionId;
+    }, {
+      label: 'session/fork',
+    }).catch((cause: unknown) => {
+      throw failure ?? explainError(cause, stderrTail);
+    }).finally(() => {
+      pendingSession = undefined;
+      lifecycleMutation = undefined;
+    });
+    lifecycleMutation = forkTask.then(() => undefined, () => undefined);
+    return forkTask;
   }
 
   function closeSession(targetId: string): Promise<void> {
@@ -855,6 +1053,7 @@ export async function connectAgent(options: AgentOptions, events: AgentEvents): 
     newSession: () => changeSession(undefined, 'new'),
     loadSession: (targetId) => changeSession(targetId, 'load'),
     resumeSession: (targetId) => changeSession(targetId, 'resume'),
+    forkSession,
     closeSession,
     setConfigOption,
     prompt,

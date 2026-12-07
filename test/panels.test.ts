@@ -4,6 +4,8 @@ import { DEFAULT_PREFS } from '../src/prefs';
 import type { ToolStep } from '../src/model';
 import { computeResponsiveLayout } from '../src/ui-format';
 import { renderActivePanel, type Panel, type PanelRenderContext } from '../src/panels';
+import { PinnedPlanDock, QueuedPromptsList, WelcomeEmptyState, WorkingHudRow } from '../src/ui-dock';
+import { AGY_MOTION_CSS, COMPOSER_LAYOUT_CSS } from '../src/surface-styles';
 import { cachedPathExists, Entry, type EntryCallbacks } from '../src/transcript-view';
 
 function baseContext(panel: Panel): PanelRenderContext {
@@ -756,21 +758,228 @@ describe('panel renderers & transcript view helpers', () => {
     expect(JSON.stringify(renderActivePanel(mcpReloadCtx))).toContain('Reload MCP');
   });
 
-  test('picker onActivate resolves event.item directly for single-tap touch activation', () => {
-    const chosen: string[] = [];
+  test('picker onActivate resolves event.item directly for mobile touch activation and truncates long context paths', () => {
+    const chosenCommands: string[] = [];
     const cmdCtx = baseContext({ kind: 'commands' });
-    cmdCtx.pickerSelected = '';
     cmdCtx.commands = [
-      { name: 'model', local: 'model', description: 'Choose model' },
-      { name: 'usage', local: 'usage', description: 'Quota & usage' },
-      { name: 'settings', local: 'settings', description: 'Settings' },
+      { name: 'sessions', local: 'sessions', description: 'Browse sessions' },
+      { name: 'usage', local: 'usage', description: 'Usage and quota' },
+      { name: 'settings', local: 'settings', description: 'Preferences' },
     ];
-    cmdCtx.onChooseCommand = cmd => { chosen.push(cmd.name); };
+    cmdCtx.pickerSelected = '';
+    cmdCtx.onChooseCommand = cmd => {
+      chosenCommands.push(cmd.name);
+    };
     const cmdNode = renderActivePanel(cmdCtx) as unknown as {
-      handlers: { onActivate?: (ev: { item: string }) => void };
+      handlers: { onActivate?: (event: { item: string }) => void };
     };
     cmdNode.handlers.onActivate?.({ item: 'usage' });
     cmdNode.handlers.onActivate?.({ item: 'settings' });
-    expect(chosen).toEqual(['usage', 'settings']);
+    expect(chosenCommands).toEqual(['usage', 'settings']);
+
+    const toggledMcp: Array<{ name: string; enable: boolean }> = [];
+    const mcpCtx = baseContext({ kind: 'mcp' });
+    mcpCtx.mcpServers = [
+      { name: 'alpha', type: 'stdio', status: 'enabled', target: 'npx alpha' },
+      { name: 'beta', type: 'stdio', status: 'disabled', target: 'npx beta' },
+    ];
+    mcpCtx.pickerSelected = '';
+    mcpCtx.onToggleMcp = (name, enable) => {
+      toggledMcp.push({ name, enable });
+    };
+    const mcpNode = renderActivePanel(mcpCtx) as unknown as {
+      handlers: { onActivate?: (event: { item: string }) => void };
+    };
+    mcpNode.handlers.onActivate?.({ item: 'beta' });
+    expect(toggledMcp).toEqual([{ name: 'beta', enable: true }]);
+
+    const contextCtx = baseContext({ kind: 'context' });
+    const longPath = 'src/very/deeply/nested/workspace/directory/component-file.tsx';
+    contextCtx.draftBudget = {
+      draftTokens: 20,
+      attachmentTokens: 120,
+      totalEstimatedTokens: 140,
+      level: 'ok',
+      entries: [{ kind: 'file', path: longPath, bytes: 480, estimatedTokens: 120, capped: false }],
+    };
+    const contextJson = JSON.stringify(renderActivePanel(contextCtx));
+    expect(contextJson).toContain(`file: ...${longPath.slice(-33)}`);
+    expect(contextJson).not.toContain(`file: ${longPath}`);
+  });
+
+  test('WelcomeEmptyState renders native startup intro stage, connecting progress, and disconnect reconnect actions', () => {
+    const connectingJson = JSON.stringify(WelcomeEmptyState({
+      useNativeChat: false,
+      compactEmpty: false,
+      workspaceName: 'agy-tern',
+      agent: undefined,
+      disconnected: false,
+      permission: undefined,
+      connectionLabel: 'Opening workspace session (3/4)',
+      hudAgeMs: 1_200,
+      antigravityLogoBlob: 'blob-logo',
+      rowsNow: 40,
+      onOpenSettings: () => {},
+      onOpenSessions: () => {},
+      onOpenChanges: () => {},
+      onSubmitExplain: () => {},
+      onReconnect: () => {},
+      onOpenAccount: () => {},
+    }));
+    expect(connectingJson).toContain('"role":"agy.welcome.connecting"');
+    expect(connectingJson).toContain('"role":"agy.welcome.burst"');
+    expect(connectingJson).toContain('"role":"agy.welcome.sky"');
+    expect(connectingJson).toContain('"role":"agy.welcome.flux"');
+    expect(connectingJson).toContain('"role":"agy.brand.avatar"');
+    expect(connectingJson).toContain('"role":"agy.welcome.title"');
+    expect(connectingJson).toContain('"role":"agy.welcome.progress"');
+    expect(connectingJson).toContain('"style":"starburst"');
+    expect(connectingJson).toContain('"mode":"kitt"');
+    expect(connectingJson).toContain('"k":"spacer"');
+
+    const disconnectedJson = JSON.stringify(WelcomeEmptyState({
+      useNativeChat: false,
+      compactEmpty: false,
+      workspaceName: 'agy-tern',
+      agent: undefined,
+      disconnected: true,
+      permission: undefined,
+      connectionLabel: 'Disconnected',
+      hudAgeMs: 0,
+      antigravityLogoBlob: 'blob-logo',
+      rowsNow: 40,
+      onOpenSettings: () => {},
+      onOpenSessions: () => {},
+      onOpenChanges: () => {},
+      onSubmitExplain: () => {},
+      onReconnect: () => {},
+      onOpenAccount: () => {},
+    }));
+    expect(disconnectedJson).toContain('"role":"agy.welcome"');
+    expect(disconnectedJson).toContain('Reconnect');
+    expect(disconnectedJson).toContain('Account');
+
+    expect(COMPOSER_LAYOUT_CSS).toContain('omp-intro(braille band');
+    expect(COMPOSER_LAYOUT_CSS).toContain("data-role='agy.dock.plan'");
+    expect(COMPOSER_LAYOUT_CSS).toContain("data-role='agy.dock.queue'");
+    expect(COMPOSER_LAYOUT_CSS).toContain("data-role='agy.dock.working'");
+    expect(COMPOSER_LAYOUT_CSS).toContain('position: static !important;');
+    expect(COMPOSER_LAYOUT_CSS).toContain(".sf-card[data-role='agy.dock.plan'] .sf-scroll.scroll");
+    expect(AGY_MOTION_CSS).toContain('-stencil-text-effect: reveal');
+    expect(AGY_MOTION_CSS).toContain('-stencil-time: 60s');
+  });
+
+  test('renders PinnedPlanDock expand/collapse, separates WorkingHudRow and QueuedPromptsList cleanly', () => {
+    const toggleCalls: boolean[] = [];
+    let dismissed = false;
+    const planEntry = {
+      type: 'plan' as const,
+      id: 'plan-1',
+      entries: [
+        { content: 'Create worktree and install dependencies', priority: 'high' as const, status: 'completed' as const },
+        { content: 'Update term archival and rollover service', priority: 'high' as const, status: 'in_progress' as const },
+        { content: 'Run unit tests', priority: 'medium' as const, status: 'pending' as const },
+      ],
+    };
+
+    const expandedNode = PinnedPlanDock({
+      plan: planEntry,
+      summary: { done: 1, total: 3, activeText: 'Update term archival and rollover service' },
+      expanded: true,
+      maxBodyH: '6lines',
+      onToggleExpanded: next => { toggleCalls.push(next); },
+      onDismiss: () => { dismissed = true; },
+    }) as unknown as {
+      kind: string;
+      props: {
+        role?: string;
+        collapsible?: boolean;
+        collapsed?: boolean;
+        head?: string;
+        meta?: string;
+        end?: { props?: { children?: Array<{ handlers?: { onClick?: () => void }; props?: { text?: string } }> } };
+      };
+      handlers: { onToggle?: (ev: { collapsed?: boolean }) => void };
+    };
+    expect(expandedNode.kind).toBe('card');
+    expect(expandedNode.props.role).toBe('agy.dock.plan');
+    expect(expandedNode.props.collapsible).toBe(true);
+    expect(expandedNode.props.collapsed).toBe(false);
+    expect(expandedNode.props.head).toBe('Plan');
+    expect(expandedNode.props.meta).toBe('1/3 done');
+    const expandedJson = JSON.stringify(expandedNode);
+    expect(expandedJson).toContain('"k":"checklist"');
+    expect(expandedJson).toContain('Update term archival and rollover service');
+    expect(expandedJson).toContain('Collapse');
+    expect(expandedJson).not.toContain('"Hide"');
+
+    expandedNode.handlers.onToggle?.({ collapsed: true });
+    expect(toggleCalls).toEqual([false]);
+
+    const completedCollapsedNode = PinnedPlanDock({
+      plan: {
+        ...planEntry,
+        entries: planEntry.entries.map(item => ({ ...item, status: 'completed' as const })),
+      },
+      summary: { done: 3, total: 3 },
+      expanded: false,
+      maxBodyH: '6lines',
+      onToggleExpanded: next => { toggleCalls.push(next); },
+      onDismiss: () => { dismissed = true; },
+    }) as unknown as {
+      props: { collapsed?: boolean; head?: string; status?: string };
+    };
+    expect(completedCollapsedNode.props.collapsed).toBe(true);
+    expect(completedCollapsedNode.props.status).toBe('done');
+    expect(completedCollapsedNode.props.head).toContain('Plan · 3/3 · Completed');
+    const completedJson = JSON.stringify(completedCollapsedNode);
+    expect(completedJson).toContain('Expand');
+    expect(completedJson).toContain('Hide');
+    expect(dismissed).toBe(false);
+
+    const screenHudJson = JSON.stringify(WorkingHudRow({
+      useNativeChat: false,
+      busy: true,
+      cancelling: false,
+      startupBusy: false,
+      startupLabel: 'Ready',
+      activeToolsCount: 1,
+      sessionProcs: [],
+      liveTaskLabel: 'Running: Run command · cd /workspace/repo',
+      hudAgeMs: 61_000,
+      activeSubagentCount: 0,
+      showComposerBar: true,
+      metadata: { configOptions: [], availableCommands: [] },
+      onInspectTask: () => {},
+      onOpenTasks: () => {},
+      onStop: () => {},
+      onKillProcess: () => {},
+      onOpenUsage: () => {},
+    }));
+    expect(screenHudJson).toContain('"role":"agy.dock.working"');
+    expect(screenHudJson).not.toContain('"chatPart"');
+    expect(screenHudJson).not.toContain('"k":"checklist"');
+
+    const queueCardNode = QueuedPromptsList({
+      useNativeChat: false,
+      queuedPrompts: [
+        { id: 'q1', text: 'Next follow-up task after build passes', files: ['src/ui.tsx'], dirs: [], images: [] },
+        { id: 'q2', text: 'Second prompt', files: [], dirs: [], images: [] },
+      ],
+      canSendQueueHead: false,
+      onSendHead: () => {},
+      onEditAt: () => {},
+      onDropAt: () => {},
+      onManage: () => {},
+    }) as unknown as { kind: string; props: { role?: string; head?: string; meta?: string; chatPart?: string } };
+    expect(queueCardNode.kind).toBe('card');
+    expect(queueCardNode.props.role).toBe('agy.dock.queue');
+    expect(queueCardNode.props.chatPart).toBeUndefined();
+    expect(queueCardNode.props.head).toBe('Queued (2)');
+    expect(queueCardNode.props.meta).toBe('Runs after current task');
+    const queueJson = JSON.stringify(queueCardNode);
+    expect(queueJson).toContain('"role":"agy.dock.queue.item"');
+    expect(queueJson).toContain('Next follow-up task after build passes');
+    expect(queueJson).toContain('Manage');
   });
 });

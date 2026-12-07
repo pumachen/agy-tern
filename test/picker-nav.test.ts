@@ -1,9 +1,19 @@
 import { describe, expect, test } from 'bun:test';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import {
+  buildPickerModel,
+  filterArtifactsList,
+  filterCodeSearchMatches,
   filterCommandsForTab,
+  filterHooksList,
   filterMcpServers,
   filterPluginsList,
   filterSessionRows,
+  filterSkillsList,
+  groupSelectConfigOptions,
+  normalizeWorkspacePath,
   sessionRowMatchesQuery,
   stepPickerKey,
 } from '../src/picker-nav';
@@ -92,38 +102,101 @@ describe('picker navigation and filters', () => {
     }).map(r => r.sessionId)).toEqual(['s4']);
   });
 
-  test('matches workspace sessions across symlinks and Unicode NFC/NFD paths', () => {
-    const { mkdtempSync, realpathSync, rmSync, symlinkSync } = require('node:fs') as typeof import('node:fs');
-    const { tmpdir } = require('node:os') as typeof import('node:os');
-    const { join } = require('node:path') as typeof import('node:path');
-    const root = mkdtempSync(join(tmpdir(), 'agy-tern-symlink-'));
+  test('matches workspace sessions across symlinks, Unicode NFC/NFD paths, and reports accurate folder tab count', () => {
+    const base = mkdtempSync(join(tmpdir(), 'agy-tern-picker-nav-'));
     try {
-      const targetDir = join(root, 'real-project');
-      const linkDir = join(root, 'link-project');
-      require('node:fs').mkdirSync(targetDir);
-      symlinkSync(targetDir, linkDir);
-      const canonicalTarget = realpathSync(targetDir);
-      const rows = [
-        { sessionId: 'active', cwd: linkDir, title: 'Current' },
-        { sessionId: 'older', cwd: canonicalTarget, title: 'Earlier via realpath' },
-        { sessionId: 'other', cwd: '/unrelated-workspace', title: 'Other' },
-      ];
-      const matched = filterSessionRows(rows, new Map(), 'active', id => id, 'workspace', '', {
-        currentCwd: linkDir,
-      });
-      expect(matched.map(r => r.sessionId)).toEqual(['active', 'older']);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+      const realDir = join(base, 'real-project');
+      const linkDir = join(base, 'link-project');
+      mkdirSync(realDir, { recursive: true });
+      symlinkSync(realDir, linkDir);
 
-    const nfcPath = '/workspace/caf\u00e9';
-    const nfdPath = '/workspace/cafe\u0301';
-    const unicodeRows = [
-      { sessionId: 'u1', cwd: nfcPath, title: 'NFC' },
-      { sessionId: 'u2', cwd: nfdPath, title: 'NFD' },
-    ];
-    expect(filterSessionRows(unicodeRows, new Map(), 'u1', id => id, 'workspace', '', {
-      currentCwd: nfcPath,
-    }).map(r => r.sessionId)).toEqual(['u1', 'u2']);
+      expect(normalizeWorkspacePath(linkDir)).toBe(normalizeWorkspacePath(realDir));
+      expect(normalizeWorkspacePath(join(base, 'caf\u00e9'))).toBe(normalizeWorkspacePath(join(base, 'cafe\u0301')));
+
+      const rows = [
+        { sessionId: 's-link', cwd: linkDir, title: 'Symlink session', updatedAt: '2026-12-05T01:00:00Z' },
+        { sessionId: 's-other', cwd: join(base, 'other'), title: 'Other workspace', updatedAt: '2026-12-05T02:00:00Z' },
+      ];
+      expect(filterSessionRows(rows, new Map(), 's-active', id => id, 'workspace', '', {
+        currentCwd: realDir,
+      }).map(r => r.sessionId)).toEqual(['s-link']);
+
+      const unicodeRows = [
+        { sessionId: 's-nfc', cwd: join(base, 'caf\u00e9'), title: 'NFC', updatedAt: '2026-12-05T01:00:00Z' },
+        { sessionId: 's-nfd', cwd: join(base, 'cafe\u0301'), title: 'NFD', updatedAt: '2026-12-05T02:00:00Z' },
+      ];
+      expect(filterSessionRows(unicodeRows, new Map(), 's-active', id => id, 'workspace', '', {
+        currentCwd: join(base, 'caf\u00e9'),
+      }).map(r => r.sessionId)).toEqual(['s-nfd', 's-nfc']);
+
+      const model = buildPickerModel(
+        {
+          panel: { kind: 'sessions' },
+          cwd: realDir,
+          query: '',
+          pickerTab: 'workspace',
+          pickerSelected: '',
+          commands: [],
+          mcpServers: [],
+          pluginsList: [],
+          agentsList: [],
+          templatesList: [],
+          entries: [],
+          entriesRevision: 0,
+          sessionDiffs: [],
+          gitChanges: [],
+          listedSessions: rows,
+          allListedSessions: rows,
+          activeSessionId: '',
+          sessionInfo: new Map(),
+          localNames: new Map(),
+          sessionTitle: id => id,
+        },
+      );
+      expect(model?.kind).toBe('sessions');
+      if (model?.kind === 'sessions') {
+        expect(model.tabs.find(t => t.id === 'workspace')?.count).toBe(1);
+        expect(model.tabs.find(t => t.id === 'all')?.count).toBe(2);
+      }
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+
+  test('groups flat model config options into Orchestrator, Gemini, and Claude groups and filters skills/hooks/artifacts/codesearch', () => {
+    const grouped = groupSelectConfigOptions({
+      id: 'model',
+      name: 'Model',
+      category: 'model',
+      type: 'select',
+      currentValue: 'gemini-4-neon',
+      options: [
+        { value: 'gemini-4-neon', name: 'Gemini 4 Neon (High)' },
+        { value: 'orchestrator-neon', name: 'Orchestrator (Gemini 4 Neon)' },
+        { value: 'claude-opus-5-5', name: 'Claude Opus 5.5 (High)' },
+        { value: 'custom-local', name: 'Custom Local Model' },
+      ],
+    });
+    expect(grouped.map(g => g.label)).toEqual(['Gemini', 'Orchestrator', 'Claude', 'Other']);
+
+    expect(filterSkillsList([
+      { name: 'code-review', description: 'Review diff', scope: 'workspace', filePath: '/w/.agents/skills/code-review/SKILL.md' },
+      { name: 'tdd', description: 'Test first', scope: 'builtin', filePath: '/b/tdd/SKILL.md' },
+    ], 'workspace', 'diff').map(s => s.name)).toEqual(['code-review']);
+
+    expect(filterHooksList([
+      { id: 'h1', event: 'PreToolUse', matcher: 'Write', command: 'lint', scope: 'workspace', sourcePath: '/w/.agents/hooks.json' },
+      { id: 'h2', event: 'Stop', matcher: '*', command: 'notify', scope: 'plugin', sourcePath: '/p/hooks.json', pluginName: 'antislop' },
+    ], 'plugin', 'antislop').map(h => h.id)).toEqual(['h2']);
+
+    expect(filterArtifactsList([
+      { name: 'plan.md', path: '/b/plan.md', kind: 'markdown', sizeBytes: 120, updatedAtMs: 200 },
+      { name: 'shot.png', path: '/b/shot.png', kind: 'image', sizeBytes: 400, updatedAtMs: 100 },
+    ], 'docs', '').map(a => a.name)).toEqual(['plan.md']);
+
+    expect(filterCodeSearchMatches([
+      { id: 'a:1:1', path: 'src/a.ts', line: 1, col: 1, preview: 'export const alpha = 1;' },
+      { id: 'b:2:1', path: 'src/b.ts', line: 2, col: 1, preview: 'export const beta = 2;' },
+    ], 'alpha').map(m => m.path)).toEqual(['src/a.ts']);
   });
 });

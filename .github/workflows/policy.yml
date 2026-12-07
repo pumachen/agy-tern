@@ -1,0 +1,34 @@
+name: Policy
+
+# Fast required check that runs on every push and pull request (including docs-only
+# changes) so branch protection checks never stall.
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+    branches: [main, dev]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: policy-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  policy:
+    name: Policy
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run repository policy checks
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title || '' }}
+        run: python3 .github/scripts/check-policy.py
+
+      - name: Run policy checker self-tests
+        run: python3 .github/scripts/check-policy.py --self-test

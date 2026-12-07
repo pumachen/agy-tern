@@ -2,6 +2,134 @@
 
 All notable changes to `agy-tern` are documented in this file.
 
+## [3.1.3] - 2026-12-07
+
+### Added
+- **Auto Session Titles & OSC 0 Terminal Pane Title** (by [@j0ltdevv](https://github.com/j0ltdevv) in [#2](https://github.com/oktavsm/agy-tern/pull/2)):
+  - Automatically derives a single-line local session label (up to 48 characters) from the first user prompt when a turn finishes on an unnamed session (`deriveAutoSessionTitle` in [src/session-names.ts](src/session-names.ts)), while preserving `/rename` and server-provided titles.
+  - Emits deduplicated TTY-only `OSC 0` terminal pane/tab titles (`AGY: <session or workspace>`) via `buildPaneTitleSequence` and `emitPaneTitle` in [src/tern-window.ts](src/tern-window.ts) and [src/ui.tsx](src/ui.tsx), with control-character and Unicode surrogate hardening plus unit tests in [test/session-names.test.ts](test/session-names.test.ts) and [test/tern-window.test.ts](test/tern-window.test.ts).
+- **Pinned Collapsible Plan Dock**:
+  - Promoted active plan progress into `PinnedPlanDock` in [src/ui-dock.tsx](src/ui-dock.tsx) with header/button/keyboard (`Alt+P`) expand and collapse controls plus post-completion `Hide`.
+
+### Fixed & Improved
+- **Dock Queue vs Running Task Overlap**:
+  - Separated non-native-chat `WorkingHudRow` (`agy.dock.working`) and `QueuedPromptsList` (`agy.dock.queue`) from inline `omp.*` dock positioning rules in [src/ui-dock.tsx](src/ui-dock.tsx) and [src/surface-styles.ts](src/surface-styles.ts) so queued follow-up prompts and live task status stack cleanly without overlapping.
+- **PR Policy Gate, Release Notes & Landing Page**:
+  - Added required `Policy` workflow ([.github/workflows/policy.yml](.github/workflows/policy.yml)), reusable policy checker ([.github/scripts/check-policy.py](.github/scripts/check-policy.py)), CI concurrency/timeouts ([.github/workflows/ci.yml](.github/workflows/ci.yml)), GitHub release notes config ([.github/release.yml](.github/release.yml)), and refreshed [CONTRIBUTING.md](CONTRIBUTING.md) and [.github/PULL_REQUEST_TEMPLATE.md](.github/PULL_REQUEST_TEMPLATE.md).
+  - Simplified the landing page video showcase (`site/`) to pure autoplay with scroll-linked optical expansion and per-section choreography.
+
+## [3.1.2] - 2026-12-06
+
+### Fixed & Improved
+- **Windows Self-Updater Hardening (`agy-tern update`)**:
+  - Updated [src/updater.ts](src/updater.ts) to reject Windows drive-letter paths in `validateTarPaths`, hide console windows (`windowsHide: true`) on child `tar`/`git`/`bun` invocations, invoke `process.execPath` directly for git-checkout builds, retry directory swaps cleanly on transient Windows file locks (`renameDirWithRetry`), and automatically refresh an existing `agy-tern-bridge` plugin installation via `syncInstalledTernPlugin`.
+  - Expanded [test/updater.test.ts](test/updater.test.ts) with `.cmd` shim assertions, Windows drive-letter archive rejection, and automatic plugin sync checks, and enabled `test/updater.test.ts` on both `windows-latest` and `macos-latest` CI in [.github/workflows/ci.yml](.github/workflows/ci.yml).
+- **Documentation**:
+  - Redesigned [README.md](README.md) with a clearer open-source structure, dual-theme architecture diagram, side-by-side preview screenshots, consolidated feature and module tables, explicit Windows 11 update instructions, and adaptive GitHub Star History chart.
+
+## [3.1.1] - 2026-12-06
+
+### Fixed
+- **Windows Path & CI Compatibility**:
+  - Updated `resolveSafeTaskLogPath` and `BG_LOG_URI_RE` in [src/task-monitor.ts](src/task-monitor.ts) to decode `file://` Windows drive paths, match case-insensitive brain roots using native separators, and split relative segments across both `/` and `\`.
+  - Used explicit `path.posix` vs `path.win32` operations per target `platform` in [src/platform.ts](src/platform.ts) so cross-platform config/state/data/bin path helpers remain isolated on every OS, and added a live `.cmd` shim execution test on `win32` in [test/platform.test.ts](test/platform.test.ts).
+  - Normalized workspace-relative path labels in `formatPathLabel` ([src/ui-format.ts](src/ui-format.ts)) to forward slashes on Windows and updated [test/ui-format.test.ts](test/ui-format.test.ts) and [.github/workflows/ci.yml](.github/workflows/ci.yml) so all 14 cross-platform suites pass on `windows-latest`.
+
+## [3.1.0] - 2026-12-06
+
+### Fixed
+- **Return to Interactive Terminal on `Ctrl+C` and `Quit`**:
+  - Added cross-platform parent process inspection and interactive shell handoff (`detectParentProcessName`, `shouldDropToShellOnQuit`, `resolveInteractiveShell`, `spawnInteractiveShell`) in [src/platform.ts](src/platform.ts) wired into [src/cli.tsx](src/cli.tsx) and [src/ui.tsx](src/ui.tsx). When launched directly inside a Tern pane (e.g., via `agent_command` or `tern new tab` without a parent shell), `Ctrl+C`, clicking `Quit`, or `/quit` tears down the TSP surface cleanly (`keep: false`) and hands the pane to the user's interactive shell instead of closing the pane. Set `AGY_TERN_NO_SHELL_FALLBACK=1` to exit directly without spawning a shell.
+  - Guarded `quit()` against re-entrant `AbortController` `abort` listener overwrites in [src/ui.tsx](src/ui.tsx) so `returnToShell: true` is preserved on `Ctrl+C` and `Quit` clicks, while external pane closes (`SIGTERM`, `SIGHUP`, stdin EOF) still exit cleanly without spawning a shell.
+
+### Added
+- **Native Windows 11 Support (No WSL Required)**:
+  - Verified `@stencil-hq/tern@0.2.0` ConPTY `OSC 877` transport support and ported subprocess spawning (`buildSpawnSpec`, `quoteWindowsCmdArg` for `.cmd`/`.bat` shims, `windowsHide: true`), SIGHUP registration guards, and Windows `LocalAppData`/`AppData` paths across [src/agent.ts](src/agent.ts), [src/auth.ts](src/auth.ts), [src/extensions.ts](src/extensions.ts), [src/reports.ts](src/reports.ts), [src/tern-window.ts](src/tern-window.ts), [src/prefs.ts](src/prefs.ts), [src/history.ts](src/history.ts), [src/templates.ts](src/templates.ts), [src/session-names.ts](src/session-names.ts), [src/workspace-profiles.ts](src/workspace-profiles.ts), [src/agy-settings.ts](src/agy-settings.ts), and [src/updater.ts](src/updater.ts) (generating `agy-tern.cmd` launchers in `linkLauncher`).
+  - Added PowerShell `Set-Clipboard` / `Get-Clipboard` / `System.Windows.Forms.Clipboard` image and UTF-8 text support in [src/transcript-view.tsx](src/transcript-view.tsx) and [src/files.ts](src/files.ts), Windows path formatting in [src/ui-format.ts](src/ui-format.ts), and `Get-CimInstance Win32_Process` + `taskkill.exe` task monitoring in [src/task-monitor.ts](src/task-monitor.ts).
+  - Updated Tern companion bridge [window.luau](tern-plugin/agy-tern-bridge/window.luau) and [host.luau](tern-plugin/agy-tern-bridge/host.luau) with `tern.runtime.os == "windows"` clipboard detection and cross-platform path handling.
+  - Added native Windows PowerShell installer [scripts/install.ps1](scripts/install.ps1), `verify-windows` CI job in [.github/workflows/ci.yml](.github/workflows/ci.yml), release bundling in [.github/workflows/release.yml](.github/workflows/release.yml), and unit/E2E coverage in [test/platform.test.ts](test/platform.test.ts) and existing suites.
+
+## [3.0.0] - 2026-12-06
+
+### Added
+- **Full `agy 1.5.25` ACP & CLI Parity**:
+  - Added unstable ACP `session/fork` support in [src/agent.ts](src/agent.ts), [src/contracts.ts](src/contracts.ts), and `/fork` command integration in [src/ui.tsx](src/ui.tsx), plus `availableModels` metadata parsing and `_meta.antigravity.autoReview` capability detection.
+  - Added live `update_steps` subtask promotion to native `<checklist>` blocks (handling both array and JSON-stringified `steps`, including `skipped` and `failed` statuses) and `_meta.antigravity.autoReview` policy badges (`Auto-approved` / `Escalated` with trigger and reason) in [src/model.ts](src/model.ts), [src/transcript-view.tsx](src/transcript-view.tsx), and [src/ui-dock.tsx](src/ui-dock.tsx).
+  - Added official Orchestrator Planner & Executor configuration support in [src/agy-settings.ts](src/agy-settings.ts), [src/panels.tsx](src/panels.tsx), [src/settings-nav.ts](src/settings-nav.ts), and [src/ui.tsx](src/ui.tsx): atomic `0o600` updates to `~/.gemini/antigravity-cli/settings.json` (`"orchestrator": {"planner": "<Label>", "executor": "<Label>"}`), grouped `/model` picker tabs (`All`, `Gemini`, `Orchestrator`, `Claude`), `Alt+O` / button shortcut to configure Planner & Executor models and efforts, and live composer bar `Planner -> Executor` indicator.
+  - Added standalone `agy` subcommand passthrough (`models`, `usage`, `changelog`, `mcp`, `plugin`/`plugins`, `conversations`, `remote-control`, `agents`/`agent`, `mic-serve`, `acp`, `install`), headless `-p`/`--print`/`--remote-agent`/`--settings` passthrough, and `--sandbox`, `--log-file`, `--project`, `--new-project` forwarding in [src/cli-args.ts](src/cli-args.ts) and [src/cli.tsx](src/cli.tsx).
+  - Expanded native slash commands and keyboard shortcuts in [src/commands.ts](src/commands.ts), [src/picker-nav.ts](src/picker-nav.ts), [src/panels.tsx](src/panels.tsx), and [src/ui.tsx](src/ui.tsx): `/skills` (progressive-disclosure `SKILL.md` explorer), `/hooks` (workspace/global/plugin `hooks.json` inspector), `/artifact` (`Ctrl+R` session artifact browser), `/codesearch` (`/cs` workspace + `--add-dir` grep search), `/thinking [on|off]` (synced with `settings.json` `showThinking`), `/copy [n|btw]`, `/btw`, `/add-dir`, `/open`, `/logout`, `/theme`, `/statusline`, `/title`, one-shot `/model <model> <prompt>`, `Shift+Tab` mode cycle, `Ctrl+O` fold toggle, and `Ctrl+D` quit on empty draft.
+  - Added `SubagentGroupCard` in [src/subagents.ts](src/subagents.ts) and [src/transcript-view.tsx](src/transcript-view.tsx) to collapse consecutive subagent, workflow, schedule, and swarm launches cleanly while auto-expanding live runs.
+
+### Fixed
+- **Mobile Composer Overlap & Parent-Relative Path Clutter**:
+  - Updated `@media (max-width: 560px)` rules in [src/surface-styles.ts](src/surface-styles.ts) so `.sf-row[data-role='omp.composer.bar']` stacks cleanly into two explicit rows (Row 1: model, non-wrapping effort/orchestrator indicator, mode; Row 2: context usage meter left, `Stop`/`Send` right) and caps overlay widths at `calc(100vw - 12px)`. Verified visually via `tern serve` at `390x844` and `1200x760` across Dark & Light themes.
+  - Normalized parent-relative path sequences (`../../../../...`) inside `summarizeToolCall` titles in [src/ui-format.ts](src/ui-format.ts) so external paths display cleanly (e.g., `/tmp/...` or `~/.gemini/...`).
+  - Fixed YAML folded/literal block `description` parsing in `discoverAgySkills` ([src/agy-settings.ts](src/agy-settings.ts)).
+
+## [2.2.3] - 2026-12-05
+
+### Fixed
+- **Dual-Viewer Desktop/Mobile Width Consistency (No Shrink When Mobile Attaches)**:
+  - Removed PTY column-dependent inline sizing (`safeCols - 12` prose clamp, `safeCols < 84` modal resize, `safeCols < 56` welcome collapse, and `colsNow >= 96` status tier toggle) from the shared TSP document in [src/ui-format.ts](src/ui-format.ts) and [src/ui.tsx](src/ui.tsx), fixing `proseMaxW` to a constant `'92ch'` so attaching Tern Mobile never shrinks Desktop prose or mutates Desktop chrome.
+  - Delegated narrow-screen sizing purely to per-client `@media (max-width: 560px)` CSS in [src/surface-styles.ts](src/surface-styles.ts) (`max-width: 100% !important` on `.sf-md` and `agy.dock.center`, `min-width: 0; max-width: 100%; box-sizing: border-box` on messages/tools/traces/cards, and hiding `agy.dock.lift` on phones), verified visually via `tern shot` at `390x844` (mobile) and `1200x760` (desktop) with zero clipping or control overlap.
+
+## [2.2.2] - 2026-12-05
+
+### Added
+- **Centered Startup Composer with Spring Glide-to-Bottom**:
+  - Opens new empty desktop sessions with the composer card seated in the visual center of the viewport below the Antigravity startup hero (`agy.dock.lift`), with quick-start suggestion chips aligned directly underneath in a single balanced row ([src/ui.tsx](src/ui.tsx), [src/ui-dock.tsx](src/ui-dock.tsx), [src/surface-styles.ts](src/surface-styles.ts)).
+  - The instant the user starts typing, attaches context, or sends a prompt, `agy.dock.lift` collapses smoothly to `agy.dock.floor` (`560ms spring(560ms, 0.2)`), gliding the composer down to the bottom dock above the status bar while staying stably anchored for the session (and resetting to centered on `/new`).
+  - Automatically stays bottom-docked on narrow mobile viewports (`@media (max-width: 560px)` / `rowsNow < 24`) and respects `prefers-reduced-motion: reduce` / `.sf-still`.
+
+## [2.2.1] - 2026-12-05
+
+### Fixed & Improved
+- **Cinematic Multi-Layer Tern Startup Intro (`WelcomeEmptyState`)**:
+  - Fixed empty `<row>` elements collapsing under Tern's `sf-void` (`display: none !important`) rule by mounting `<spacer>` children inside `intro-burst`, `intro-sky`, and `intro-flux` in [src/ui-dock.tsx](src/ui-dock.tsx), and lowered the visibility threshold to `rowsNow >= 14` so splits and mobile screens also display the intro.
+  - Upgraded the startup choreography in [src/surface-styles.ts](src/surface-styles.ts) with a 1.9s one-shot opening wave burst (`flux(0.92, ...)` + `color-field(...)` + `ripple(...)` + 56 `particles(sparks)`), a 118px dual-layer braille + ASCII glyph horizon sky (`omp-intro(braille band, ...)` + `omp-intro(glyphs band, ...)` + drifting `color-field` aurora + 28 sparks), a spring-animated Antigravity crest (`spring(580ms, 0.34)`), a streaming `flux` energy filament divider, and a per-glyph kinetic wordmark reveal (`-stencil-text-effect: reveal` + `spring`).
+  - Removed the duplicate empty-state placeholder icon (`.sf-empty-ic`) under the Antigravity crest and centered the quick-start suggestion chips; verified live across both dark and light themes via `tern shot`.
+
+## [2.2.0] - 2026-12-05
+
+### Added
+- **Native Tern Startup Intro Animation**:
+  - Upgraded `WelcomeEmptyState` in [src/ui-dock.tsx](src/ui-dock.tsx) and [src/surface-styles.ts](src/surface-styles.ts) with a Tern-native startup stage inspired by OMP/Codex/Claude: a drifting braille horizon band (`omp-intro(braille band, ...)` driven by `-stencil-time` over Tern theme tokens), a one-shot per-glyph title reveal (`-stencil-text-effect: reveal` + `-stencil-progress`), an animated connecting halo around the Antigravity emblem that settles once ready, a `starburst` + `kitt` shimmer startup progress row, and direct 1-click **Reconnect** / **Account** buttons if disconnected.
+  - Fully honors `prefers-reduced-motion: reduce`, `.sf-still`, and the `/settings` Motion toggle (`syncMotionStylesheet`).
+
+### Performance & Reliability
+- **Eliminated Spurious Startup & Session-Open Timeout Disconnects**:
+  - Raised cold ACP startup ceiling from `30s` to `90s` (`STARTUP_TIMEOUT_MS` in [src/agent.ts](src/agent.ts)) with stage-aware error diagnostics and a 5s MCP startup hint (`Opening workspace session (3/4 · starting MCP servers)` in [src/ui.tsx](src/ui.tsx)) so cold MCP launches (`uvx`/`npx`) no longer abort startup.
+  - Decoupled read-only `listSessions` timeouts (`60s`, `disconnectOnTimeout: false`) so a slow conversation index scan never kills a healthy ACP session, and removed the eager startup background `loadSessions()` storm (loading `/sessions` cleanly on demand with bounded initial pagination).
+  - Made `session/load` timeouts progress-aware (`60s` inactivity timeout reset on every incoming `session/update`, `180s` hard cap) so large streaming replays never time out mid-stream.
+- **Fast-Resume Session Opening**:
+  - Added `openSessionWithFastResume` in [src/ui.tsx](src/ui.tsx) for `/sessions`, `--conversation`, `--continue`, and reconnect: whenever local snapshot or official brain history already exists on disk (or in memory), `agy-tern` uses fast `session/resume` (typically `<0.3s` vs `18s+` for full ACP replay) with instant local history hydration and automatic fallback to `session/load` when needed.
+
+## [2.1.0] - 2026-12-05
+
+### Security
+- **Release Tarball & Symlink Validation**: Hardened [scripts/install.sh](scripts/install.sh) and [src/updater.ts](src/updater.ts) to verify every tarball entry before extraction, rejecting absolute paths, `..` traversal, symlinks, hardlinks, and device/special files before unpacking.
+- **Symlink-Safe Workspace Bounds**: Added `resolveBoundedWorkspacePath` in [src/files.ts](src/files.ts) using `realpathSync` across workspace roots and `--add-dir` directories, and applied the same bounds check to `openFileInTernSplit` in [src/tern-window.ts](src/tern-window.ts) (preventing symlink escapes outside authorized directories).
+- **Full Command Confirmation Preview**: Expanded the `confirm` modal overlay in [src/panels.tsx](src/panels.tsx) and [src/ui.tsx](src/ui.tsx) to display the complete, untruncated command inside a scrollable `<code lang="sh">` block before launching a command in a Tern split.
+- **Luau Carly Bridge Input Sanitization**: Hardened [tern-plugin/agy-tern-bridge/window.luau](tern-plugin/agy-tern-bridge/window.luau) to strip ANSI/C0 control bytes and newlines in `dispatch` (`sanitize_dispatch_prompt`) and validate branch names against `git check-ref-format` rules in `open_worktree` (`validate_worktree_branch_name`).
+
+### Fixed
+- **Mobile Touch Single-Tap Picker Activation**: Updated `onActivate` across all 9 pickers (`changes`, `find`, `turns`, `queue`, `commands`, `mcp`, `plugins`, `templates`, `tasks`) in [src/panels.tsx](src/panels.tsx) to resolve `event.item` directly with `highlighted` fallback, fixing single-tap touch activation when no prior `onSelect` event fired.
+- **Symlink & Unicode Session Path Matching**: Added `normalizeWorkspacePath` (`realpathSync` + Unicode `NFC`) in [src/picker-nav.ts](src/picker-nav.ts) and [src/panels.tsx](src/panels.tsx) so `/sessions` matches workspace folders consistently across symlinks and macOS/Linux NFC/NFD paths and displays an accurate `This folder` tab count.
+- **Narrow Viewport & Card Layout Polish**:
+  - Stacked submitted follow-up response items vertically inside a `<col gap="sm">` card in [src/transcript-view.tsx](src/transcript-view.tsx) so long question labels and answers wrap cleanly on phones.
+  - Truncated attachment paths longer than 36 characters (`...tail`) in the `/context` **Draft Attachment Token Breakdown** ([src/panels.tsx](src/panels.tsx)).
+  - Added mobile `@media (max-width: 560px)` polish in [src/surface-styles.ts](src/surface-styles.ts) for message body `min-width: 0; max-width: 100%`, composer context label ellipsis, and tighter dock status horizontal padding while preserving desktop/mobile consistency.
+
+## [2.0.1] - 2026-12-04
+
+### Improved
+- **Rapid-Step Prompt History Timer (`1.2s`)**: Added `shouldStepPromptHistory` (`PROMPT_HISTORY_STEP_GRACE_MS = 1200`) in [src/draft.ts](src/draft.ts), [src/session-state.ts](src/session-state.ts), and [src/ui.tsx](src/ui.tsx) so consecutive `Up`/`Down` taps within 1.2 seconds jump immediately across multi-line prompts in history, while pausing past 1.2s (or moving horizontally / editing) seamlessly edits lines inside the recalled prompt.
+- **Mobile Remote Layout & Desktop/Mobile Consistency**:
+  - Eliminated overlapping composer controls (`High`/`Default` and context meter/`Usage`/`Stop`), right-edge clipping in `agy.composer.context`, and crushed HUD shimmer labels on narrow mobile viewports by adding clean flex wrapping (`wrap`, `flex-shrink: 0`, `min-width: 0`) across [src/ui.tsx](src/ui.tsx), [src/ui-dock.tsx](src/ui-dock.tsx), and [src/surface-styles.ts](src/surface-styles.ts).
+  - Stabilized the shared TSP node tree across desktop and mobile clients (`showComposerBar`, `ctx`, `session-tabs`, and label widths no longer flip/teleport controls when switching between desktop and mobile or opening the mobile keyboard), delegating phone-specific refinements cleanly to `@media (max-width: 560px)` CSS (auto-hiding the touch-redundant key legend and duplicate HUD Stop button, widening user bubbles to `88vw`).
+  - Normalized parent-relative external paths (`../../../../.gemini/...` -> `~/.gemini/...`, `../../../../../../tmp/...` -> `/tmp/...`) in `formatPathLabel` ([src/ui-format.ts](src/ui-format.ts)).
+  - Placed the workspace name first in surface titles (`<workspace> · agy-tern`) so Tern Mobile's header and Switch Tab sheet distinguish repositories immediately.
+
 ## [2.0.0] - 2026-12-02
 
 ### Added

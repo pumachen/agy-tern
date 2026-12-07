@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { Key } from '@stencil-hq/tern';
-import { draftKey, editDraft, isCursorOnFirstRow, isCursorOnLastRow } from '../src/draft';
+import { draftKey, editDraft, isCursorOnFirstRow, isCursorOnLastRow, PROMPT_HISTORY_STEP_GRACE_MS, shouldStepPromptHistory } from '../src/draft';
 
 const key = (name: string, overrides: Partial<Key> = {}): Key => ({
   name, ctrl: false, alt: false, shift: false, meta: false, ...overrides,
@@ -107,5 +107,58 @@ describe('keyboard draft', () => {
     expect(isCursorOnLastRow('line one\nline two', 13)).toBe(true);
     expect(isCursorOnFirstRow('abcdefghij0123456789', 15, 10)).toBe(false);
     expect(isCursorOnLastRow('abcdefghij0123456789', 15, 10)).toBe(true);
+  });
+
+  test('steps multi-line prompt history rapidly within grace timer and edits lines after timer elapses', () => {
+    const multiLine = { text: 'line one\nline two\nline three', cursor: 28 };
+    // Immediately after stepping history (within grace window), Up jumps straight to previous prompt even from last line.
+    expect(shouldStepPromptHistory({
+      direction: -1,
+      draft: multiLine,
+      historyIndex: 2,
+      historySteppedAt: 10_000,
+      now: 10_000 + PROMPT_HISTORY_STEP_GRACE_MS - 100,
+      wrapWidth: 80,
+    })).toBe(true);
+
+    // Same for Down within grace window even when cursor is on line 1.
+    expect(shouldStepPromptHistory({
+      direction: 1,
+      draft: { text: multiLine.text, cursor: 3 },
+      historyIndex: 1,
+      historySteppedAt: 10_000,
+      now: 10_500,
+      wrapWidth: 80,
+    })).toBe(true);
+
+    // Once grace window expires, Up on line 3 moves inside the draft instead of jumping history.
+    expect(shouldStepPromptHistory({
+      direction: -1,
+      draft: multiLine,
+      historyIndex: 2,
+      historySteppedAt: 10_000,
+      now: 10_000 + PROMPT_HISTORY_STEP_GRACE_MS + 1,
+      wrapWidth: 80,
+    })).toBe(false);
+
+    // After grace expires, reaching row 1 still allows stepping to earlier history.
+    expect(shouldStepPromptHistory({
+      direction: -1,
+      draft: { text: multiLine.text, cursor: 4 },
+      historyIndex: 2,
+      historySteppedAt: 10_000,
+      now: 15_000,
+      wrapWidth: 80,
+    })).toBe(true);
+
+    // When historySteppedAt is cleared (e.g. after moving cursor horizontally), Up edits lines immediately.
+    expect(shouldStepPromptHistory({
+      direction: -1,
+      draft: multiLine,
+      historyIndex: 2,
+      historySteppedAt: undefined,
+      now: 10_100,
+      wrapWidth: 80,
+    })).toBe(false);
   });
 });

@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve, sep } from 'node:path';
+import { delimiter, dirname, join, resolve, sep } from 'node:path';
 
 export interface IsolatedEnvOptions {
   /** Prefix for mkdtemp directory inside os.tmpdir(). Default: 'agy-e2e-' */
@@ -73,11 +73,13 @@ export function buildSanitizedEnv(
   if (!env['TERM']) env['TERM'] = 'xterm-256color';
   if (!env['COLORTERM']) env['COLORTERM'] = 'truecolor';
   if (!env['LANG']) env['LANG'] = 'C.UTF-8';
+  if (env['AGY_TERN_NO_SHELL_FALLBACK'] === undefined) env['AGY_TERN_NO_SHELL_FALLBACK'] = '1';
   const bunBinDir = dirname(process.execPath);
-  if (!env['PATH']) {
-    env['PATH'] = bunBinDir;
-  } else if (!env['PATH'].split(':').includes(bunBinDir)) {
-    env['PATH'] = `${bunBinDir}:${env['PATH']}`;
+  const pathKey = Object.keys(env).find(key => key.toLowerCase() === 'path') ?? 'PATH';
+  if (!env[pathKey]) {
+    env[pathKey] = bunBinDir;
+  } else if (!env[pathKey].split(delimiter).includes(bunBinDir)) {
+    env[pathKey] = `${bunBinDir}${delimiter}${env[pathKey]}`;
   }
   if (overrides) {
     for (const [key, value] of Object.entries(overrides)) {

@@ -2,17 +2,23 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, dev]
   pull_request:
-    branches: [main]
+    branches: [main, dev]
+  workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   verify-linux:
     name: Verify (Linux)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -34,34 +40,20 @@ jobs:
       - name: Run full test suite
         run: bun test
 
-      - name: Check text hygiene (no emoji or em-dash)
+      - name: Validate shell installer
         run: |
-          python3 - <<'PY'
-          import pathlib, re, sys
+          bash -n scripts/install.sh
+          bash scripts/install.sh --help >/dev/null
 
-          emoji_re = re.compile(r'[\U0001F300-\U0001FAFF\u2600-\u27BF\uFE0F]')
-          roots = [pathlib.Path('src'), pathlib.Path('test'), pathlib.Path('scripts'), pathlib.Path('README.md'), pathlib.Path('CHANGELOG.md'), pathlib.Path('SECURITY.md'), pathlib.Path('CONTRIBUTING.md')]
-          violations = []
-          for root in roots:
-              paths = [root] if root.is_file() else ([p for p in root.rglob('*') if p.is_file()] if root.exists() else [])
-              for p in paths:
-                  if p.suffix in {'.png', '.jpg', '.jpeg', '.webp', '.gif'}:
-                      continue
-                  text = p.read_text(encoding='utf-8', errors='replace')
-                  for i, line in enumerate(text.splitlines(), 1):
-                      if emoji_re.search(line):
-                          violations.append(f'{p}:{i}: emoji character found')
-                      if root.name in {'src', 'README.md', 'CHANGELOG.md'} and '\u2014' in line:
-                          violations.append(f'{p}:{i}: em-dash character found')
-          if violations:
-              print('\n'.join(violations), file=sys.stderr)
-              sys.exit(1)
-          print('Hygiene checks passed.')
-          PY
+      - name: Check repository policy & text hygiene
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title || '' }}
+        run: python3 .github/scripts/check-policy.py
 
   verify-macos:
     name: Verify (macOS)
     runs-on: macos-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -95,11 +87,67 @@ jobs:
             test/model.test.ts \
             test/panels.test.ts \
             test/picker-nav.test.ts \
+            test/platform.test.ts \
             test/prefs.test.ts \
             test/reports.test.ts \
             test/session-names.test.ts \
             test/session-state.test.ts \
+            test/task-monitor.test.ts \
             test/templates.test.ts \
             test/tern-render.test.ts \
             test/tern-window.test.ts \
-            test/ui-format.test.ts
+            test/ui-format.test.ts \
+            test/updater.test.ts
+
+  verify-windows:
+    name: Verify (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Typecheck
+        run: bun run typecheck
+
+      - name: Build bundle
+        run: bun run build
+
+      - name: Validate PowerShell installer
+        shell: pwsh
+        run: |
+          $errors = $null
+          $tokens = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path scripts/install.ps1), [ref]$tokens, [ref]$errors)
+          if ($errors -and $errors.Count -gt 0) {
+            $errors | ForEach-Object { Write-Error $_.ToString() }
+            exit 1
+          }
+          .\scripts\install.ps1 -Help | Out-Null
+
+      - name: Run Windows-compatible unit tests
+        run: |
+          bun test `
+            test/cli.test.ts `
+            test/commands.test.ts `
+            test/draft.test.ts `
+            test/follow-up.test.ts `
+            test/history.test.ts `
+            test/model.test.ts `
+            test/panels.test.ts `
+            test/platform.test.ts `
+            test/prefs.test.ts `
+            test/session-state.test.ts `
+            test/task-monitor.test.ts `
+            test/templates.test.ts `
+            test/tern-render.test.ts `
+            test/ui-format.test.ts `
+            test/updater.test.ts

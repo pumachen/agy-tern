@@ -353,6 +353,30 @@ describe('workspace @file mention helpers', () => {
       exec: async cmd => (cmd === 'wl-paste' ? Buffer.from('hello from clipboard') : undefined),
     });
     expect(clipText).toBe('hello from clipboard');
+
+    const winImgLoaded = await readClipboardImage({
+      platform: 'win32',
+      hasCommand: cmd => cmd === 'powershell.exe',
+      exec: async (cmd, args) => {
+        expect(cmd).toBe('powershell.exe');
+        expect(args).toContain('-STA');
+        return Buffer.from(pngBytes.toString('base64'));
+      },
+    });
+    expect(winImgLoaded.mimeType).toBe('image/png');
+    expect(winImgLoaded.data).toBe(pngBytes.toString('base64'));
+
+    await expect(readClipboardImage({
+      platform: 'win32',
+      hasCommand: () => false,
+    })).rejects.toThrow('powershell.exe or pwsh.exe is required');
+
+    const winClipText = await readClipboardText({
+      platform: 'win32',
+      hasCommand: cmd => cmd === 'pwsh.exe',
+      exec: async (cmd, args) => (cmd === 'pwsh.exe' && args.includes('-STA') ? Buffer.from('win clipboard utf8') : undefined),
+    });
+    expect(winClipText).toBe('win clipboard utf8');
   });
 
   test('inserts, highlights, formats, and removes inline attachment tokens without duplicating context', () => {

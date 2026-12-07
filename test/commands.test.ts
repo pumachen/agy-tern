@@ -81,12 +81,29 @@ test('authentication commands stay local even when the agent advertises the same
   expect(resolveCommand('/mcps', commands)?.command.local).toBe('mcp');
   expect(resolveCommand('/plugins', commands)?.command.local).toBe('plugins');
   expect(resolveCommand('/plugin', commands)?.command.local).toBe('plugins');
-  expect(resolveCommand('/skills', commands)?.command.local).toBe('plugins');
+  expect(resolveCommand('/skills', commands)?.command.local).toBe('skills');
   expect(resolveCommand('/agents', commands)?.command.local).toBe('agents');
   expect(resolveCommand('/agent', commands)?.command.local).toBe('agents');
   expect(resolveCommand('/models', commands)?.command.local).toBe('model');
+  expect(resolveCommand('/model claude-4 explain architecture', commands)).toMatchObject({
+    command: { local: 'model' },
+    args: 'claude-4 explain architecture',
+  });
   expect(resolveCommand('/effort high', commands)).toMatchObject({ command: { local: 'effort' }, args: 'high' });
-  expect(resolveCommand('/thinking medium', commands)).toMatchObject({ command: { local: 'effort' }, args: 'medium' });
+  expect(resolveCommand('/thinking off', commands)).toMatchObject({ command: { local: 'thinking' }, args: 'off' });
+  expect(resolveCommand('/fork', commands)?.command.local).toBe('fork');
+  expect(resolveCommand('/hooks', commands)?.command.local).toBe('hooks');
+  expect(resolveCommand('/artifact', commands)?.command.local).toBe('artifact');
+  expect(resolveCommand('/artifacts', commands)?.command.local).toBe('artifact');
+  expect(resolveCommand('/codesearch renderEntry', commands)).toMatchObject({ command: { local: 'codesearch' }, args: 'renderEntry' });
+  expect(resolveCommand('/cs setup', commands)).toMatchObject({ command: { local: 'codesearch' }, args: 'setup' });
+  expect(resolveCommand('/add-dir ../other', commands)).toMatchObject({ command: { local: 'add-dir' }, args: '../other' });
+  expect(resolveCommand('/open README.md', commands)).toMatchObject({ command: { local: 'open' }, args: 'README.md' });
+  expect(resolveCommand('/btw why did build fail', commands)).toMatchObject({ command: { local: 'btw' }, args: 'why did build fail' });
+  expect(resolveCommand('/logout', commands)?.command.local).toBe('logout');
+  expect(resolveCommand('/theme', commands)?.command.local).toBe('settings');
+  expect(resolveCommand('/statusline', commands)?.command.local).toBe('statusline');
+  expect(resolveCommand('/title Sprint cleanup', commands)).toMatchObject({ command: { local: 'title' }, args: 'Sprint cleanup' });
   expect(resolveCommand('/mode plan', commands)).toMatchObject({ command: { local: 'mode' }, args: 'plan' });
   expect(resolveCommand('/context', commands)?.command.local).toBe('context');
   expect(resolveCommand('/ctx', commands)?.command.local).toBe('context');
@@ -103,9 +120,11 @@ test('authentication commands stay local even when the agent advertises the same
 
   const catalogWithAgy = commandCatalog([
     { name: 'goal', description: 'Run goal' },
+    { name: 'swarm', description: 'Coordinate swarm' },
     { name: 'a11y-audit', description: 'Audit a11y' },
   ]);
   expect(commandCategory(catalogWithAgy.find(c => c.name === 'mcp')!)).toBe('frontend');
   expect(commandCategory(catalogWithAgy.find(c => c.name === 'goal')!)).toBe('workflow');
+  expect(commandCategory(catalogWithAgy.find(c => c.name === 'swarm')!)).toBe('workflow');
   expect(commandCategory(catalogWithAgy.find(c => c.name === 'a11y-audit')!)).toBe('skill');
 });

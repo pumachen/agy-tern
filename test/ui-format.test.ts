@@ -1,3 +1,4 @@
+import { join, resolve } from 'node:path';
 import { describe, expect, test } from 'bun:test';
 import {
   buildUnifiedDiffHunks,
@@ -57,10 +58,23 @@ describe('ui formatting helpers', () => {
     ]);
   });
 
-  test('shortens workspace paths while preserving external paths', () => {
+  test('shortens workspace paths while normalizing external parent-relative paths', () => {
+    const testHome = resolve('/home/user');
+    const testRepo = resolve('/home/user/Code/github.com/org/repo');
     expect(formatPathLabel('/repo/app/src/ui.tsx', '/repo/app')).toBe('src/ui.tsx');
     expect(formatPathLabel('/etc/hosts', '/repo/app')).toBe('/etc/hosts');
     expect(formatPathLabel('relative/file.ts', '/repo/app')).toBe('relative/file.ts');
+    expect(formatPathLabel('../../../../../../tmp/icn-lms-bugfix-batch3', testRepo, testHome)).toBe(resolve('/tmp/icn-lms-bugfix-batch3'));
+    expect(formatPathLabel('../../../../.gemini/antigravity-cli/skills', testRepo, testHome)).toBe('~/.gemini/antigravity-cli/skills');
+
+    const parentRelTitleTool = summarizeToolCall({
+      toolCallId: 't-rel',
+      name: 'read_file',
+      title: 'File ../../../../../../tmp/icn-lms-bugfix-batch3/log.txt',
+      status: 'completed',
+    }, testRepo);
+    expect(parentRelTitleTool.title).toBe(`File ${resolve('/tmp/icn-lms-bugfix-batch3/log.txt')}`);
+    expect(parentRelTitleTool.title).not.toContain('../../..');
   });
 
   test('summarizes tool calls into native targets, inline vs card frames, and diff badges', () => {
@@ -239,7 +253,7 @@ describe('ui formatting helpers', () => {
         { type: 'content' as const, content: { type: 'image' as const, data: 'AAAA', mimeType: 'image/png' } },
       ],
     };
-    expect(extractToolImagePaths(toolCall, '/repo')).toEqual(['/repo/shots/screen.png']);
+    expect(extractToolImagePaths(toolCall, '/repo')).toEqual([resolve('/repo/shots/screen.png')]);
     expect(extractToolInlineImages(toolCall)).toEqual([{ data: 'AAAA', mimeType: 'image/png' }]);
 
     const matches = searchTranscript([
@@ -328,7 +342,7 @@ describe('ui formatting helpers', () => {
       toolCallId: 'shot-1',
       rawOutput: { screenshotPath: 'docs/screenshots/missing-not-checked.png' },
     }, cwd);
-    expect(toolImgs).toEqual([`${cwd}/docs/screenshots/missing-not-checked.png`]);
+    expect(toolImgs).toEqual([join(cwd, 'docs', 'screenshots', 'missing-not-checked.png')]);
 
     // Real existing repo path matches via backticked or markdown image only when present on disk.
     expect(extractMarkdownImagePaths('See ![remote](https://example.com/a.png) and `docs/nonexistent.png`', cwd)).toEqual([]);
@@ -344,12 +358,13 @@ describe('ui formatting helpers', () => {
       hasHud: false,
     });
     expect(wide.panelSize).toBe('lg');
-    expect(wide.proseMaxW).toBe('116ch');
+    expect(wide.proseMaxW).toBe('92ch');
     expect(wide.showKeyLegend).toBe(true);
-    expect(wide.isNarrow).toBe(false);
     expect(wide.scrollMaxH).toBe('43lines');
 
-    const mobilePortrait = computeResponsiveLayout(52, 38, {
+    // Narrow mobile viewer (42x38) must keep shared TSP prose/modal/welcome layout identical to Desktop
+    // so attaching Tern Mobile never shrinks or flickers Desktop; CSS @media adapts each client viewport.
+    const mobileRemote = computeResponsiveLayout(42, 38, {
       userComposerLines: 6,
       userShowKeyLegend: true,
       hasPermission: false,
@@ -359,9 +374,9 @@ describe('ui formatting helpers', () => {
       hasImageAttachments: false,
       hasHud: false,
     });
-    expect(mobilePortrait.panelSize).toBe('full');
-    expect(mobilePortrait.isNarrow).toBe(true);
-    expect(mobilePortrait.showKeyLegend).toBe(false);
+    expect(mobileRemote.proseMaxW).toBe(wide.proseMaxW);
+    expect(mobileRemote.panelSize).toBe('lg');
+    expect(mobileRemote.compactEmpty).toBe(false);
 
     const smallSplit = computeResponsiveLayout(58, 16, {
       userComposerLines: 10,
@@ -374,11 +389,10 @@ describe('ui formatting helpers', () => {
       hasHud: true,
     });
     expect(smallSplit.panelSize).toBe('full');
-    expect(smallSplit.proseMaxW).toBe('46ch');
+    expect(smallSplit.proseMaxW).toBe('92ch');
     expect(smallSplit.composerMaxLines).toBe(4);
     expect(smallSplit.dockPopupMaxLines).toBe(3);
     expect(smallSplit.showKeyLegend).toBe(false);
-    expect(smallSplit.isNarrow).toBe(true);
     expect(smallSplit.compactEmpty).toBe(true);
     expect(smallSplit.scrollMaxH).toBe('4lines');
 
@@ -441,6 +455,12 @@ describe('ui formatting helpers', () => {
     expect(formatCompactWorkspacePath('/home/me/Code/repo', 30, '/home/me')).toBe('~/Code/repo');
     expect(formatCompactWorkspacePath('/home/me/Code/github.com/org/very-long-repo-name', 28, '/home/me'))
       .toContain('very-long-repo-name');
+    expect(formatCompactWorkspacePath('C:\\Users\\alice\\Projects\\demo', 34, 'C:\\Users\\alice')).toBe('~/Projects/demo');
+    expect(formatCompactWorkspacePath('C:\\Work\\very\\long\\project\\my-app', 24, 'C:\\Users\\alice'))
+      .toBe('C:/.../project/my-app');
+    if (process.platform === 'win32') {
+      expect(formatPathLabel('C:\\Users\\alice\\docs\\a.ts', 'C:\\Users\\alice\\repo', 'C:\\Users\\alice')).toBe('~/docs/a.ts');
+    }
 
     const pluginMsg = 'Sign in below:\n\n<plugin-card catalog-id="gdrive"></plugin-card>\n<plugin-card catalog-id="gdocs" />\n<plugin-card catalog-id="gdrive"></plugin-card>';
     expect(extractPluginCards(pluginMsg)).toEqual([{ catalogId: 'gdrive' }, { catalogId: 'gdocs' }]);
@@ -453,5 +473,32 @@ describe('ui formatting helpers', () => {
     expect(parseAutoCompactOverride('0.5M', 1_000_000)).toMatchObject({ tokens: 500_000, percent: 50 });
     expect(parseAutoCompactOverride('75%', 1_000_000)).toMatchObject({ tokens: 750_000, percent: 75 });
     expect(parseAutoCompactOverride('invalid', 1_000_000)).toBeUndefined();
+
+    const baseLayout = computeResponsiveLayout(120, 40, {
+      userComposerLines: 4,
+      userShowKeyLegend: true,
+      hasPermission: false,
+      hasSuggestionsOrAt: false,
+      queuedCount: 0,
+      hasAttachments: false,
+      hasImageAttachments: false,
+      hasHud: false,
+      hasPinnedPlan: false,
+      pinnedPlanExpanded: false,
+    });
+    const pinnedExpandedLayout = computeResponsiveLayout(120, 40, {
+      userComposerLines: 4,
+      userShowKeyLegend: true,
+      hasPermission: false,
+      hasSuggestionsOrAt: false,
+      queuedCount: 1,
+      hasAttachments: false,
+      hasImageAttachments: false,
+      hasHud: true,
+      hasPinnedPlan: true,
+      pinnedPlanExpanded: true,
+    });
+    expect(Number.parseInt(pinnedExpandedLayout.scrollMaxH, 10))
+      .toBeLessThan(Number.parseInt(baseLayout.scrollMaxH, 10));
   });
 });

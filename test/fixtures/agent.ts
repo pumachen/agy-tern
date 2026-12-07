@@ -21,6 +21,11 @@ import {
   type SessionNotification,
   type UsageUpdate,
 } from '@agentclientprotocol/sdk';
+import {
+  AGENT_METHODS,
+  type ForkSessionRequest,
+  type ForkSessionResponse,
+} from '@agentclientprotocol/sdk/unstable';
 
 let sessionId = 'fixture-session';
 let previousSessionId = '';
@@ -228,9 +233,16 @@ const connection = agent({ name: 'local-protocol-fixture' })
       agentCapabilities: {
         ...(scenario.startsWith('agy-tern-unsupported-sessions-') ? {} : {
           loadSession: true,
-          sessionCapabilities: { list: {}, resume: {}, close: {}, additionalDirectories: {} },
+          sessionCapabilities: {
+            list: {},
+            resume: {},
+            close: {},
+            additionalDirectories: {},
+            ...(scenario.startsWith('agy-tern-fork-models-') ? { fork: {} } : {}),
+          },
         }),
         ...(scenario.startsWith('agy-tern-unsupported-auth-') ? {} : { auth: { logout: {} } }),
+        ...(scenario.startsWith('agy-tern-fork-models-') ? { _meta: { antigravity: { autoReview: true } } } : {}),
         promptCapabilities: scenario.startsWith('agy-tern-no-images-')
           ? { image: false, embeddedContext: false }
           : { image: true, embeddedContext: true },
@@ -350,11 +362,23 @@ const connection = agent({ name: 'local-protocol-fixture' })
     return {
       sessionId,
       configOptions: initialConfig,
+      ...(scenario.startsWith('agy-tern-fork-models-') ? {
+        models: {
+          availableModels: [
+            { modelId: 'orchestrator-neon', name: 'Orchestrator (Gemini 4 Neon)', description: 'Planner + Executor' },
+            { modelId: 'gemini-4-neon-high', name: 'Gemini 4 Neon (High)' },
+            { modelId: 'gemini-4-hydrogen-high', name: 'Gemini 4 Hydrogen (High)' },
+          ],
+        },
+      } : {}),
       _meta: { antigravity: { tier: { name: 'Synthetic Pro', id: 'synthetic-pro' } } },
     };
   })
-  .onRequest(methods.agent.session.list, ({ params }) => {
+  .onRequest(methods.agent.session.list, async ({ params }) => {
     listed.push(params);
+    if (scenario.startsWith('agy-tern-slow-list-')) {
+      await new Promise(resolveDelay => setTimeout(resolveDelay, 1_400));
+    }
     const foreign = { sessionId: 'foreign-workspace', cwd: join(process.cwd(), 'nested'), title: 'Synthetic other workspace' };
     if (scenario.startsWith('agy-tern-list-pages-')) {
       if (params.cursor === undefined) return { sessions: [foreign], nextCursor: 'matching-page' };
@@ -394,7 +418,15 @@ const connection = agent({ name: 'local-protocol-fixture' })
       sessionId: 'another-session',
       update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Foreign replay text.' } },
     });
-    for (const notification of target.history) await client.notify(methods.client.session.update, notification);
+    for (const notification of target.history) {
+      if (scenario.startsWith('agy-tern-streaming-load-')) {
+        await new Promise(resolveDelay => setTimeout(resolveDelay, 550));
+      }
+      await client.notify(methods.client.session.update, notification);
+    }
+    if (scenario.startsWith('agy-tern-streaming-load-')) {
+      await new Promise(resolveDelay => setTimeout(resolveDelay, 550));
+    }
     if (target.availableCommands.length) {
       await client.notify(methods.client.session.update, {
         sessionId: params.sessionId,
@@ -440,6 +472,54 @@ const connection = agent({ name: 'local-protocol-fixture' })
     usage = target.usage;
     return { configOptions };
   })
+  .onRequest<ForkSessionRequest, ForkSessionResponse>(
+    AGENT_METHODS.session_fork,
+    raw => raw as ForkSessionRequest,
+    async ({ params, client }) => {
+      const source = storedSessions.get(params.sessionId);
+      if (!source || params.cwd !== process.cwd()) throw new RequestError(-32602, 'fixture session not found');
+      rememberCurrentSession();
+      newRequests++;
+      const forkedId = `forked-session-${newRequests}`;
+      previousSessionId = sessionId;
+      sessionId = forkedId;
+      configOptions = [...source.configOptions];
+      availableCommands = [...source.availableCommands];
+      usage = source.usage;
+      storedSessions.set(forkedId, {
+        info: {
+          sessionId: forkedId,
+          cwd: params.cwd,
+          title: `Fork of ${source.info.title ?? source.info.sessionId}`,
+          updatedAt: '2026-12-06T00:00:00Z',
+        },
+        configOptions,
+        availableCommands,
+        usage,
+        history: [...source.history],
+      });
+      await client.notify(methods.client.session.update, {
+        sessionId: forkedId,
+        update: {
+          sessionUpdate: 'session_info_update',
+          title: `Fork of ${source.info.title ?? source.info.sessionId}`,
+          updatedAt: '2026-12-06T00:00:00Z',
+        },
+      });
+      return {
+        sessionId: forkedId,
+        configOptions,
+        ...(scenario.startsWith('agy-tern-fork-models-') ? {
+          models: {
+            availableModels: [
+              { modelId: 'orchestrator-neon', name: 'Orchestrator (Gemini 4 Neon)', description: 'Planner + Executor' },
+              { modelId: 'gemini-4-neon-high', name: 'Gemini 4 Neon (High)' },
+            ],
+          },
+        } : {}),
+      };
+    },
+  )
   .onRequest(methods.agent.session.close, async ({ params }) => {
     if (!storedSessions.has(params.sessionId)) throw new RequestError(-32602, 'fixture session not found');
     storedSessions.delete(params.sessionId);
