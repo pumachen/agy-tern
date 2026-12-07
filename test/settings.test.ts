@@ -98,6 +98,8 @@ describe('settings navigation and controls', () => {
     expect(patchForLocalPrefChange('surfaceFont', { value: 'mono' })).toEqual({ surfaceFont: 'mono' });
     expect(patchForLocalPrefChange('surfaceMode', { value: 'native-chat' })).toEqual({ surfaceMode: 'native-chat' });
     expect(patchForLocalPrefChange('followEditsInSplit', { on: true })).toEqual({ followEditsInSplit: true });
+    expect(patchForLocalPrefChange('defaultMode', { value: 'plan' })).toEqual({ defaultMode: 'plan' });
+    expect(patchForPrefRowReset('defaultMode')).toEqual({ defaultMode: 'auto' });
     expect(patchForPrefRowReset('diffMode')).toEqual({ diffMode: DEFAULT_PREFS.diffMode });
     expect(patchForPrefRowReset('clearRememberedModel')).toEqual({ lastModel: undefined, lastThinking: undefined });
   });
@@ -162,8 +164,14 @@ describe('settings navigation and controls', () => {
       value: 'plan',
     });
 
-    // Moving down to View details + Enter triggers open-permissions action.
-    const detailsRow = stepSettingsKey(permStep, key('down'), view.sections);
+    // Moving down focuses defaultMode, then sandbox-flag; Right steps defaultMode preference.
+    const defaultModeRow = stepSettingsKey(permStep, key('down'), view.sections);
+    expect(defaultModeRow.focusRowId).toBe('defaultMode');
+    expect(stepSettingsKey(defaultModeRow, key('right'), view.sections).effect).toEqual({
+      kind: 'prefs',
+      patch: { defaultMode: 'plan' },
+    });
+    const detailsRow = stepSettingsKey(defaultModeRow, key('down'), view.sections);
     expect(detailsRow.focusRowId).toBe('sandbox-flag');
     expect(stepSettingsKey(detailsRow, key('enter'), view.sections).effect).toEqual({
       kind: 'action',

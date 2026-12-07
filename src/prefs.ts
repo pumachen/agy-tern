@@ -15,6 +15,7 @@ export type PanelLayoutPref = 'modal' | 'sheet';
 
 export const DEFAULT_MODEL_ID = 'gemini-4-hydrogen';
 export const DEFAULT_THINKING_ID = 'high';
+export const DEFAULT_MODE_ID = 'auto';
 
 export interface UserPrefs {
   diffMode: DiffMode;
@@ -33,6 +34,7 @@ export interface UserPrefs {
   autoPreviewMedia: boolean;
   notifyOnTurnComplete: boolean;
   rememberModel: boolean;
+  defaultMode: string;
   maxFps: number;
   motion: MotionPref;
   lastModel?: string;
@@ -56,6 +58,7 @@ export const DEFAULT_PREFS: Readonly<UserPrefs> = Object.freeze({
   autoPreviewMedia: false,
   notifyOnTurnComplete: true,
   rememberModel: true,
+  defaultMode: DEFAULT_MODE_ID,
   maxFps: 25,
   motion: 'auto',
 });
@@ -83,6 +86,9 @@ export function normalizePrefs(raw: unknown): UserPrefs {
   const autoPreviewMedia = typeof raw.autoPreviewMedia === 'boolean' ? raw.autoPreviewMedia : DEFAULT_PREFS.autoPreviewMedia;
   const notifyOnTurnComplete = typeof raw.notifyOnTurnComplete === 'boolean' ? raw.notifyOnTurnComplete : DEFAULT_PREFS.notifyOnTurnComplete;
   const rememberModel = typeof raw.rememberModel === 'boolean' ? raw.rememberModel : DEFAULT_PREFS.rememberModel;
+  const defaultMode = typeof raw.defaultMode === 'string' && raw.defaultMode.trim()
+    ? raw.defaultMode.trim()
+    : DEFAULT_PREFS.defaultMode;
   const maxFps = typeof raw.maxFps === 'number' && Number.isFinite(raw.maxFps)
     ? Math.min(60, Math.max(5, Math.round(raw.maxFps)))
     : DEFAULT_PREFS.maxFps;
@@ -110,6 +116,7 @@ export function normalizePrefs(raw: unknown): UserPrefs {
     autoPreviewMedia,
     notifyOnTurnComplete,
     rememberModel,
+    defaultMode,
     maxFps,
     motion,
     ...(lastModel ? { lastModel } : {}),

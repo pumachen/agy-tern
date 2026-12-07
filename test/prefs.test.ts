@@ -37,6 +37,7 @@ describe('local user preferences', () => {
       autoPreviewMedia: true,
       notifyOnTurnComplete: false,
       rememberModel: false,
+      defaultMode: '  plan  ',
       lastModel: '  gemini-4-hydrogen  ',
       lastThinking: '',
     })).toEqual({
@@ -56,10 +57,12 @@ describe('local user preferences', () => {
       autoPreviewMedia: true,
       notifyOnTurnComplete: false,
       rememberModel: false,
+      defaultMode: 'plan',
       maxFps: 25,
       motion: 'auto',
       lastModel: 'gemini-4-hydrogen',
     });
+    expect(normalizePrefs({ defaultMode: '   ' }).defaultMode).toBe('auto');
   });
 
   test('persists updates atomically with owner-only permissions and resets cleanly', async () => {
@@ -69,6 +72,7 @@ describe('local user preferences', () => {
       diffMode: 'unified',
       toolDisplay: 'expanded',
       showKeyLegend: false,
+      defaultMode: 'default',
       lastModel: 'gemini-4-hydrogen',
       lastThinking: 'high',
     });
@@ -89,6 +93,7 @@ describe('local user preferences', () => {
       autoPreviewMedia: false,
       notifyOnTurnComplete: true,
       rememberModel: true,
+      defaultMode: 'default',
       maxFps: 25,
       motion: 'auto',
       lastModel: 'gemini-4-hydrogen',

@@ -4,6 +4,7 @@ import type { AgentMetadata, AgentOptions, AgentSession } from './contracts';
 import { configLabel, configValues } from './commands';
 import { draftKey, type Draft } from './draft';
 import {
+  DEFAULT_MODE_ID,
   DEFAULT_MODEL_ID,
   DEFAULT_PREFS,
   DEFAULT_THINKING_ID,
@@ -165,6 +166,22 @@ export function buildSettingsViewData(input: SettingsViewInput): SettingsViewDat
       : 'Connected agy agent did not expose runtime configOptions.';
 
   const hasSavedModelChoice = Boolean(userPrefs.lastModel || userPrefs.lastThinking);
+  const fallbackModeOptions = [
+    { value: 'auto', label: 'Auto' },
+    { value: 'default', label: 'Default' },
+    { value: 'plan', label: 'Plan' },
+  ];
+  const dynamicModeOptions = mode && mode.type === 'select'
+    ? configValues(mode).map(entry => ({ value: entry.value, label: entry.name }))
+    : [];
+  const defaultModeOptions = dynamicModeOptions.length ? dynamicModeOptions : fallbackModeOptions;
+  const matchedDefaultMode = defaultModeOptions.find(
+    entry => entry.value === userPrefs.defaultMode || entry.label.toLowerCase() === userPrefs.defaultMode.toLowerCase(),
+  );
+  const effectiveDefaultModeValue = matchedDefaultMode?.value ?? userPrefs.defaultMode;
+  const isBuiltInDefaultMode =
+    userPrefs.defaultMode.toLowerCase() === DEFAULT_MODE_ID.toLowerCase() ||
+    matchedDefaultMode?.label.toLowerCase() === DEFAULT_MODE_ID.toLowerCase();
 
   const sections: SettingsSectionData[] = [
     {
@@ -485,6 +502,19 @@ export function buildSettingsViewData(input: SettingsViewInput): SettingsViewDat
             : 'Current agy session did not advertise a selectable mode option',
         }]),
         {
+          id: 'defaultMode',
+          label: 'Default session mode',
+          hint: 'Applied automatically to new sessions unless --mode is passed; resumed sessions keep their existing mode',
+          changed: !isBuiltInDefaultMode,
+          defaultLabel: 'Auto',
+          control: {
+            k: 'choice' as const,
+            value: effectiveDefaultModeValue,
+            style: 'segmented' as const,
+            options: defaultModeOptions,
+          },
+        },
+        {
           id: 'sandbox-flag',
           label: 'Sandbox status (--sandbox)',
           hint: `Launched ${input.options.executable ?? 'agy'} acp --sandbox in ${input.workspaceName}; OS containment and rules are enforced by agy`,
@@ -617,6 +647,9 @@ export function patchForLocalPrefChange(
   }
   if (rowId === 'panelLayout' && typeof event.value === 'string' && VALID_PANEL_LAYOUTS.has(event.value as PanelLayoutPref)) {
     return { panelLayout: event.value as PanelLayoutPref };
+  }
+  if (rowId === 'defaultMode' && typeof event.value === 'string' && event.value.trim()) {
+    return { defaultMode: event.value.trim() };
   }
   if (rowId === 'composerLines') {
     const n = Number(event.value);
