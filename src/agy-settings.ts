@@ -4,13 +4,14 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   statSync,
   writeFileSync,
 } from 'node:fs';
 import { readdir, readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { basename, dirname, extname, join, relative, resolve } from 'node:path';
+import { basename, dirname, extname, join, relative, resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
 import type { AvailableModelInfo } from './contracts';
 import { chmodSyncBestEffort } from './platform';
@@ -480,14 +481,87 @@ export async function discoverAgyHooks(
 const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg']);
 const MARKDOWN_EXTS = new Set(['.md', '.markdown', '.mdx']);
 
+function canonicalPath(target: string): string {
+  const abs = resolve(target);
+  try {
+    return realpathSync(abs);
+  } catch {
+    return abs;
+  }
+}
+
+function isWithinDir(child: string, parent: string): boolean {
+  if (process.platform === 'win32') {
+    const c = child.toLowerCase();
+    const p = parent.toLowerCase();
+    return c === p || c.startsWith(`${p}${sep}`);
+  }
+  return child === parent || child.startsWith(`${parent}${sep}`);
+}
+
+/** Reject secret, key, token, or dotenv filenames when inspecting external agy/brain files. */
+export function isBlockedSecretFilename(filePath: string): boolean {
+  const baseName = basename(filePath).toLowerCase();
+  return (
+    baseName === '.env' ||
+    baseName.startsWith('.env.') ||
+    /oauth|credential|secret|token|keyring|\.pem$|\.key$/i.test(baseName)
+  );
+}
+
+/** Resolve a session's brain directory safely inside `brainRoot`, rejecting traversal and escaping symlinks. */
+export function resolveSafeSessionBrainDir(
+  sessionId: string,
+  brainRoot = join(homedir(), '.gemini', 'antigravity-cli', 'brain'),
+): string | undefined {
+  const cleaned = sessionId.trim();
+  if (!cleaned || cleaned === '.' || cleaned === '..' || cleaned.includes('/') || cleaned.includes('\\') || /[\u0000-\u001f\u007f]/.test(cleaned)) {
+    return undefined;
+  }
+  const realRoot = canonicalPath(brainRoot);
+  const candidate = resolve(realRoot, cleaned);
+  if (!existsSync(candidate)) return undefined;
+  const realSession = canonicalPath(candidate);
+  if (realSession === realRoot || !isWithinDir(realSession, realRoot)) return undefined;
+  try {
+    if (!statSync(realSession).isDirectory()) return undefined;
+  } catch {
+    return undefined;
+  }
+  return realSession;
+}
+
+/** Validate an artifact path against the active session's brain directory and secret-file rules. */
+export function resolveSafeArtifactPath(
+  sessionId: string,
+  artifactPath: string,
+  brainRoot = join(homedir(), '.gemini', 'antigravity-cli', 'brain'),
+): string | undefined {
+  const sessionDir = resolveSafeSessionBrainDir(sessionId, brainRoot);
+  if (!sessionDir) return undefined;
+  const cleaned = artifactPath.trim();
+  if (!cleaned || /[\u0000-\u001f\u007f]/.test(cleaned) || isBlockedSecretFilename(cleaned)) {
+    return undefined;
+  }
+  const candidate = resolve(sessionDir, cleaned);
+  if (!existsSync(candidate)) return undefined;
+  const realTarget = canonicalPath(candidate);
+  if (realTarget === sessionDir || !isWithinDir(realTarget, sessionDir) || isBlockedSecretFilename(realTarget)) return undefined;
+  try {
+    if (!statSync(realTarget).isFile()) return undefined;
+  } catch {
+    return undefined;
+  }
+  return realTarget;
+}
+
 /** List non-internal conversation artifacts inside `~/.gemini/antigravity-cli/brain/<sessionId>/`. */
 export async function listSessionArtifacts(
   sessionId: string,
   brainRoot = join(homedir(), '.gemini', 'antigravity-cli', 'brain'),
 ): Promise<SessionArtifactEntry[]> {
-  if (!sessionId.trim()) return [];
-  const sessionDir = join(brainRoot, sessionId);
-  if (!existsSync(sessionDir)) return [];
+  const sessionDir = resolveSafeSessionBrainDir(sessionId, brainRoot);
+  if (!sessionDir) return [];
 
   const entries: SessionArtifactEntry[] = [];
   const walk = async (dir: string, depth: number): Promise<void> => {
@@ -501,12 +575,18 @@ export async function listSessionArtifacts(
       if (item.name.startsWith('.')) continue;
       const fullPath = join(dir, item.name);
       if (item.isDirectory()) {
-        if (depth < 1) await walk(fullPath, depth + 1);
+        if (depth < 1 && isWithinDir(canonicalPath(fullPath), sessionDir)) {
+          await walk(fullPath, depth + 1);
+        }
         continue;
       }
       if (!item.isFile()) continue;
+      if (isBlockedSecretFilename(fullPath)) continue;
+      const realFullPath = canonicalPath(fullPath);
+      if (!isWithinDir(realFullPath, sessionDir)) continue;
       try {
-        const st = statSync(fullPath);
+        const st = statSync(realFullPath);
+        if (!st.isFile()) continue;
         const ext = extname(item.name).toLowerCase();
         const kind: SessionArtifactEntry['kind'] = MARKDOWN_EXTS.has(ext)
           ? 'markdown'
@@ -515,7 +595,7 @@ export async function listSessionArtifacts(
             : 'text';
         entries.push({
           name: relative(sessionDir, fullPath) || item.name,
-          path: fullPath,
+          path: realFullPath,
           kind,
           sizeBytes: st.size,
           updatedAtMs: st.mtimeMs,
@@ -545,7 +625,7 @@ export async function searchWorkspaceCode(
       '--line-number',
       '--column',
       '--no-heading',
-      '--smart-case',
+      '--ignore-case',
       '--max-count', '5',
       '--max-filesize', '512K',
       '--color', 'never',

@@ -150,7 +150,15 @@ describe('platform helpers and shell handoff', () => {
   test('quotes Windows .cmd/.bat spawns without altering native .exe or POSIX spawns', () => {
     expect(quoteWindowsCmdArg('plain-arg')).toBe('plain-arg');
     expect(quoteWindowsCmdArg('hello world & test')).toBe('"hello world & test"');
-    expect(quoteWindowsCmdArg('say "hi"')).toBe('"say \\"hi\\""');
+    expect(quoteWindowsCmdArg('say "hi"')).toBe('"say ""hi"""');
+    expect(quoteWindowsCmdArg('x" & calc')).toBe('"x"" & calc"');
+    expect(quoteWindowsCmdArg('a\\" & whoami')).toBe('"a\\\\"" & whoami"');
+    expect(quoteWindowsCmdArg('%PATH%')).toBe('^%"PATH"^%');
+    expect(quoteWindowsCmdArg('50% off')).toBe('"50"^%" off"');
+
+    expect(() => buildSpawnSpec('C:\\evil&calc.cmd', ['acp'], {
+      platform: 'win32',
+    })).toThrow('Unsafe Windows batch executable path rejected');
 
     const cmdSpec = buildSpawnSpec('C:\\Users\\alice\\AppData\\Roaming\\npm\\agy.cmd', ['acp', '--sandbox'], {
       platform: 'win32',

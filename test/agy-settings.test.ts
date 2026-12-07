@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -12,6 +12,8 @@ import {
   listSessionArtifacts,
   parseModelLabelAndEffort,
   readAgySettings,
+  resolveSafeArtifactPath,
+  resolveSafeSessionBrainDir,
   searchWorkspaceCode,
   updateAgySettings,
 } from '../src/agy-settings';
@@ -197,6 +199,26 @@ describe('agy settings, orchestrator, skills, hooks, artifacts, and code search'
     expect(artifacts.find(a => a.name === 'implementation_plan.md')?.kind).toBe('markdown');
     expect(artifacts.find(a => a.name === 'scratch/shot.png')?.kind).toBe('image');
     expect(artifacts.find(a => a.name === 'notes.txt')?.kind).toBe('text');
+
+    expect(resolveSafeSessionBrainDir('../escape', brainRoot)).toBeUndefined();
+    expect(resolveSafeSessionBrainDir('a/b', brainRoot)).toBeUndefined();
+    expect(resolveSafeSessionBrainDir('a\\b', brainRoot)).toBeUndefined();
+    expect(await listSessionArtifacts('../escape', brainRoot)).toEqual([]);
+
+    writeFileSync(join(sessionDir, 'oauth-token.json'), '{"secret":1}', 'utf8');
+    writeFileSync(join(sessionDir, '.env.local'), 'KEY=1', 'utf8');
+    const outsideDir = makeTempDir('agy-brain-outside-');
+    writeFileSync(join(outsideDir, 'secret.md'), '# Secret\n', 'utf8');
+    if (process.platform !== 'win32') {
+      symlinkSync(outsideDir, join(brainRoot, 'sym-session'));
+      expect(resolveSafeSessionBrainDir('sym-session', brainRoot)).toBeUndefined();
+      expect(await listSessionArtifacts('sym-session', brainRoot)).toEqual([]);
+      expect(resolveSafeArtifactPath('sess-xyz', join(outsideDir, 'secret.md'), brainRoot)).toBeUndefined();
+    }
+    expect(resolveSafeArtifactPath('sess-xyz', 'implementation_plan.md', brainRoot)).toBeTruthy();
+    expect(resolveSafeArtifactPath('sess-xyz', '../outside.md', brainRoot)).toBeUndefined();
+    expect(resolveSafeArtifactPath('sess-xyz', 'oauth-token.json', brainRoot)).toBeUndefined();
+    expect(resolveSafeArtifactPath('sess-xyz', '.env.local', brainRoot)).toBeUndefined();
   });
 
   test('searches workspace code across root and additional directories with JS fallback support', async () => {

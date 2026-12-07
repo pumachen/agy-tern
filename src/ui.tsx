@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { basename, join, resolve } from 'node:path';
+import { basename, join, resolve, sep } from 'node:path';
 import { connect, type DiffHunk, type EditEvent, type JSX, type Renderable, type SendEvent, type Session, type Surface, type Tone } from '@stencil-hq/tern';
 import type { AuthMethodTerminal, SessionConfigOption, SessionInfo } from '@agentclientprotocol/sdk';
 import { connectAgent } from './agent';
@@ -13,10 +13,12 @@ import {
   discoverAgySkills,
   formatOrchestratorModelLabel,
   formatOrchestratorSummary,
+  isBlockedSecretFilename,
   isOrchestratorModelId,
   listSessionArtifacts,
   parseModelLabelAndEffort,
   readAgySettings,
+  resolveSafeArtifactPath,
   searchWorkspaceCode,
   updateAgySettings,
   type AgyHookEntry,
@@ -241,7 +243,7 @@ import {
   WorkingHudRow,
 } from './ui-dock';
 import { countActiveSubagents, groupTranscriptEntries } from './subagents';
-import { registerHangupHandler, shouldDropToShellOnQuit, unregisterHangupHandler } from './platform';
+import { buildSpawnSpec, registerHangupHandler, shouldDropToShellOnQuit, unregisterHangupHandler } from './platform';
 import { WorkspaceProfilesStore, type WorkspaceProfile } from './workspace-profiles';
 
 export interface ChatLaunchState {
@@ -356,7 +358,7 @@ export async function runNativeChat(options: AgentOptions, launch?: ChatLaunchSt
     if (followedSplitKeys.has(dedupeKey)) return;
     if (followedSplitKeys.size >= 128) followedSplitKeys.clear();
     followedSplitKeys.add(dedupeKey);
-    void openInTernSplit(options.cwd, targetPath, { mode: 'preview', ...(targetLine ? { line: targetLine } : {}), extraDirs: options.additionalDirectories }).catch(() => {});
+    void openInTernSplit(options.cwd, targetPath, { mode: 'preview', ...(targetLine ? { line: targetLine } : {}), extraDirs: activeAdditionalDirs }).catch(() => {});
   }
 
   let listedSessions: SessionInfo[] = [];
@@ -1803,7 +1805,7 @@ export async function runNativeChat(options: AgentOptions, launch?: ChatLaunchSt
       ...(curThinking ? { thinking: String(curThinking.currentValue) } : {}),
       ...(curMode ? { mode: String(curMode.currentValue) } : {}),
       ...(options.agentName ? { agentName: options.agentName } : {}),
-      ...(options.additionalDirectories?.length ? { additionalDirectories: [...options.additionalDirectories] } : {}),
+      ...(activeAdditionalDirs.length ? { additionalDirectories: [...activeAdditionalDirs] } : {}),
       ...(nextHint ? { accountHint: nextHint } : {}),
     }).then(saved => {
       if (quitting) return;
@@ -1860,8 +1862,7 @@ export async function runNativeChat(options: AgentOptions, launch?: ChatLaunchSt
   function inspectExternalAgyFile(title: string, rawPath: string): void {
     if (permissions.length || quitting || !rawPath) return;
     const abs = normalizeWorkspacePath(resolve(options.cwd, rawPath));
-    const baseName = basename(abs).toLowerCase();
-    if (/oauth|credential|secret|token|keyring|\.pem$|\.key$/.test(baseName) || abs.endsWith('.env')) {
+    if (isBlockedSecretFilename(abs)) {
       showToast('Access blocked', 'Refusing to read potential secret/credential files');
       return;
     }
@@ -1873,9 +1874,30 @@ export async function runNativeChat(options: AgentOptions, launch?: ChatLaunchSt
       join(home, '.gemini', 'config'),
       join(home, '.skills-library'),
     ].map(normalizeWorkspacePath);
-    const allowed = allowedRoots.some(root => abs === root || abs.startsWith(`${root}/`));
+    const allowed = allowedRoots.some(root => {
+      if (process.platform === 'win32') {
+        const a = abs.toLowerCase();
+        const r = root.toLowerCase();
+        return a === r || a.startsWith(`${r}${sep}`);
+      }
+      return abs === root || abs.startsWith(`${root}${sep}`);
+    });
     if (!allowed) {
       openInspectFile(rawPath);
+      return;
+    }
+    try {
+      const st = statSync(abs);
+      if (!st.isFile()) {
+        showToast('Cannot inspect file', `Not a file: ${rawPath}`);
+        return;
+      }
+      if (st.size > 2 * 1024 * 1024) {
+        showToast('File too large', 'External file preview is capped at 2 MB');
+        return;
+      }
+    } catch (err) {
+      showToast('Cannot inspect file', err instanceof Error ? err.message : rawPath);
       return;
     }
     void readFile(abs, 'utf8').then(content => {
@@ -1894,19 +1916,34 @@ export async function runNativeChat(options: AgentOptions, launch?: ChatLaunchSt
 
   function openArtifactItem(artifact: SessionArtifactEntry): void {
     if (permissions.length || quitting) return;
+    const safePath = resolveSafeArtifactPath(stateManager.activeSessionId, artifact.path);
+    if (!safePath) {
+      showToast('Access blocked', 'Artifact path must stay inside the active session brain directory');
+      return;
+    }
     if (artifact.kind === 'image') {
-      openInspect(artifact.name, { type: 'image-path', path: artifact.path }, formatPathLabel(artifact.path, options.cwd));
+      openInspect(artifact.name, { type: 'image-path', path: safePath }, formatPathLabel(safePath, options.cwd));
       return;
     }
     if (artifact.kind === 'markdown') {
-      void readFile(artifact.path, 'utf8').then(text => {
-        if (!quitting) openDocReview(artifact.name, text.slice(0, 128 * 1024), artifact.path);
+      try {
+        const st = statSync(safePath);
+        if (st.size > 512 * 1024) {
+          showToast('Artifact too large', 'Markdown artifact review is capped at 512 KB');
+          return;
+        }
+      } catch (err) {
+        showToast('Cannot open artifact', err instanceof Error ? err.message : artifact.name);
+        return;
+      }
+      void readFile(safePath, 'utf8').then(text => {
+        if (!quitting) openDocReview(artifact.name, text.slice(0, 128 * 1024), safePath);
       }).catch(err => {
         if (!quitting) showToast('Cannot open artifact', err instanceof Error ? err.message : artifact.name);
       });
       return;
     }
-    inspectExternalAgyFile(artifact.name, artifact.path);
+    inspectExternalAgyFile(artifact.name, safePath);
   }
 
   function refreshSkills(): void {
@@ -2070,17 +2107,68 @@ export async function runNativeChat(options: AgentOptions, launch?: ChatLaunchSt
     btwAbort = req;
     openPanel({ kind: 'btw', question, answer: '', loading: true });
     const bin = options.executable ?? 'agy';
-    const child = spawn(bin, ['-p', '--disable-slash-commands', question], {
+    let spec: ReturnType<typeof buildSpawnSpec>;
+    try {
+      spec = buildSpawnSpec(bin, [
+        '--print',
+        question,
+        '--output-format',
+        'text',
+        '--disable-slash-commands',
+        '--sandbox',
+        '--print-timeout',
+        '90s',
+      ]);
+    } catch (err) {
+      if (btwAbort === req) btwAbort = undefined;
+      if (panel?.kind === 'btw') {
+        panel = { ...panel, loading: false, error: err instanceof Error ? err.message : String(err) };
+        render();
+      }
+      return;
+    }
+    const child = spawn(spec.command, spec.args, {
       cwd: options.cwd,
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
+      windowsVerbatimArguments: spec.windowsVerbatimArguments,
     });
+    const maxBtwBytes = 512 * 1024;
     let stdout = '';
     let stderr = '';
+    let stdoutBytes = 0;
+    let stderrBytes = 0;
+    let stdoutTruncated = false;
     child.stdout?.setEncoding('utf8');
-    child.stdout?.on('data', (chunk: string) => { stdout += chunk; });
+    child.stdout?.on('data', (chunk: string) => {
+      if (stdoutBytes >= maxBtwBytes) {
+        stdoutTruncated = true;
+        return;
+      }
+      const chunkBytes = Buffer.byteLength(chunk, 'utf8');
+      if (stdoutBytes + chunkBytes <= maxBtwBytes) {
+        stdout += chunk;
+        stdoutBytes += chunkBytes;
+      } else {
+        const remaining = Math.max(0, maxBtwBytes - stdoutBytes);
+        stdout += Buffer.from(chunk, 'utf8').subarray(0, remaining).toString('utf8');
+        stdoutBytes = maxBtwBytes;
+        stdoutTruncated = true;
+      }
+    });
     child.stderr?.setEncoding('utf8');
-    child.stderr?.on('data', (chunk: string) => { stderr += chunk; });
+    child.stderr?.on('data', (chunk: string) => {
+      if (stderrBytes >= maxBtwBytes) return;
+      const chunkBytes = Buffer.byteLength(chunk, 'utf8');
+      if (stderrBytes + chunkBytes <= maxBtwBytes) {
+        stderr += chunk;
+        stderrBytes += chunkBytes;
+      } else {
+        const remaining = Math.max(0, maxBtwBytes - stderrBytes);
+        stderr += Buffer.from(chunk, 'utf8').subarray(0, remaining).toString('utf8');
+        stderrBytes = maxBtwBytes;
+      }
+    });
     const timer = setTimeout(() => req.abort(), 90_000);
     req.signal.addEventListener('abort', () => {
       try { child.kill('SIGTERM'); } catch {}
@@ -2098,7 +2186,10 @@ export async function runNativeChat(options: AgentOptions, launch?: ChatLaunchSt
       clearTimeout(timer);
       if (btwAbort !== req || quitting) return;
       btwAbort = undefined;
-      const cleanAnswer = stdout.trim();
+      const baseAnswer = stdout.trim();
+      const cleanAnswer = stdoutTruncated && baseAnswer
+        ? `${baseAnswer}\n\n[Output truncated at 512 KB]`
+        : baseAnswer;
       const cleanErr = stderr.trim();
       if (cleanAnswer) lastBtwAnswer = cleanAnswer;
       if (panel?.kind === 'btw') {
@@ -2342,7 +2433,7 @@ export async function runNativeChat(options: AgentOptions, launch?: ChatLaunchSt
   }
 
   function openSplit(filePath: string, line?: number): void {
-    void openInTernSplit(options.cwd, filePath, { line, extraDirs: options.additionalDirectories }).then(result => {
+    void openInTernSplit(options.cwd, filePath, { line, extraDirs: activeAdditionalDirs }).then(result => {
       if (quitting) return;
       if (result.ok && result.target) showToast('Opened in Tern split', formatPathLabel(result.target, options.cwd));
       else showToast('Could not open Tern split', result.error ?? 'Unknown error');
@@ -3429,7 +3520,7 @@ export async function runNativeChat(options: AgentOptions, launch?: ChatLaunchSt
           const targetPath = args.trim();
           if (targetPath) {
             const abs = resolve(options.cwd, targetPath);
-            void readWorkspaceTextPreview(options.cwd, abs, 64 * 1024, options.additionalDirectories).then(pv => {
+            void readWorkspaceTextPreview(options.cwd, abs, 64 * 1024, activeAdditionalDirs).then(pv => {
               if (!quitting) openDocReview(basename(pv.path), pv.text, pv.path);
             }).catch(err => {
               if (!quitting) showToast('Cannot open doc', err instanceof Error ? err.message : targetPath);
@@ -4385,7 +4476,7 @@ export async function runNativeChat(options: AgentOptions, launch?: ChatLaunchSt
       },
       onLoadGitDiffPreview: loadGitDiffPreview,
       onInspectGitFile: filePath => {
-        void readWorkspaceTextPreview(options.cwd, filePath, 64 * 1024, options.additionalDirectories).then(preview => {
+        void readWorkspaceTextPreview(options.cwd, filePath, 64 * 1024, activeAdditionalDirs).then(preview => {
           if (!quitting) openInspect(basename(filePath), { type: 'file', path: preview.path, content: preview.text, truncated: preview.truncated }, filePath);
         }).catch(() => {});
       },
@@ -5077,7 +5168,7 @@ export async function runNativeChat(options: AgentOptions, launch?: ChatLaunchSt
                 removable
                 onAction={{
                   preview: () => {
-                    void readWorkspaceTextPreview(options.cwd, file, 64 * 1024, options.additionalDirectories).then(pv => {
+                    void readWorkspaceTextPreview(options.cwd, file, 64 * 1024, activeAdditionalDirs).then(pv => {
                       if (!quitting) openInspect(basename(file), { type: 'file', path: pv.path, content: pv.text, truncated: pv.truncated }, file);
                     }).catch(() => {});
                   },
@@ -5105,7 +5196,7 @@ export async function runNativeChat(options: AgentOptions, launch?: ChatLaunchSt
                   removable
                   onAction={{
                     preview: () => {
-                      void listDirectoryEntriesPreview(options.cwd, dir, 120, options.additionalDirectories).then(pv => {
+                      void listDirectoryEntriesPreview(options.cwd, dir, 120, activeAdditionalDirs).then(pv => {
                         if (!quitting) openInspect(pv.path, { type: 'dir', preview: pv }, pv.path);
                       }).catch(() => {});
                     },
@@ -5120,7 +5211,7 @@ export async function runNativeChat(options: AgentOptions, launch?: ChatLaunchSt
                   removable
                   onAction={{
                     preview: () => {
-                      void readWorkspaceTextPreview(options.cwd, file).then(pv => {
+                      void readWorkspaceTextPreview(options.cwd, file, 64 * 1024, activeAdditionalDirs).then(pv => {
                         if (!quitting) openInspect(basename(file), { type: 'file', path: pv.path, content: pv.text, truncated: pv.truncated }, file);
                       }).catch(() => {});
                     },
@@ -5933,7 +6024,7 @@ export async function runNativeChat(options: AgentOptions, launch?: ChatLaunchSt
                 ? '.'
                 : undefined;
             if (parentDir) {
-              void listDirectoryEntriesPreview(options.cwd, parentDir, 120, options.additionalDirectories).then(pv => {
+              void listDirectoryEntriesPreview(options.cwd, parentDir, 120, activeAdditionalDirs).then(pv => {
                 if (!quitting) openInspect(pv.path, { type: 'dir', preview: pv }, pv.path);
               }).catch(() => {});
             }

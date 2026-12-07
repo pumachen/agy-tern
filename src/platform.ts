@@ -175,12 +175,17 @@ export async function spawnInteractiveShell(cwd: string, opts: ResolveShellOptio
   }
 }
 
-/** Quote a single argument safely for `cmd.exe /d /s /c`. */
+/** Quote a single argument safely for `cmd.exe /d /s /c` and Windows `CommandLineToArgvW`. */
 export function quoteWindowsCmdArg(arg: string): string {
   if (!arg) return '""';
   const safe = arg.replace(/[\0\r\n]/g, ' ');
   if (!/[\s"&|()<>^%;,=!]/.test(safe)) return safe;
-  return `"${safe.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, '$1$1')}"`;
+  const quoteSegment = (seg: string): string =>
+    `"${seg.replace(/(\\*)"/g, '$1$1""').replace(/(\\+)$/, '$1$1')}"`;
+  return safe
+    .split('%')
+    .map(seg => (seg.length ? quoteSegment(seg) : ''))
+    .join('^%');
 }
 
 export interface SpawnSpec {
@@ -200,6 +205,9 @@ export function buildSpawnSpec(
 ): SpawnSpec {
   const platform = opts.platform ?? process.platform;
   if (platform === 'win32' && /\.(cmd|bat)$/i.test(executable.trim())) {
+    if (/[\0\r\n"&|()<>^%!]/.test(executable)) {
+      throw new Error('Unsafe Windows batch executable path rejected.');
+    }
     const commandLine = [quoteWindowsCmdArg(executable), ...args.map(quoteWindowsCmdArg)].join(' ');
     return {
       command: opts.comSpec?.trim() || process.env.ComSpec?.trim() || 'cmd.exe',

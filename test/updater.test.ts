@@ -372,5 +372,11 @@ describe('updater', () => {
     // Overwrites when force is true.
     linkLauncher(targetCli, binDir, true, 'win32');
     expect(readFileSync(shimPath, 'utf8')).toBe(`@echo off\r\nbun "${targetCli}" %*\r\n`);
+
+    // Escapes '%' in Windows .cmd shims and rejects CR/LF injection.
+    const pctTarget = 'C:\\Users\\alice%OS%\\dist\\cli.js';
+    linkLauncher(pctTarget, binDir, true, 'win32');
+    expect(readFileSync(shimPath, 'utf8')).toBe('@echo off\r\nbun "C:\\Users\\alice%%OS%%\\dist\\cli.js" %*\r\n');
+    expect(() => linkLauncher('C:\\bad\r\ncalc\\cli.js', binDir, true, 'win32')).toThrow('Unsafe newline');
   });
 });

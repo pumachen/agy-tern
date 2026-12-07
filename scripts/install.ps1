@@ -187,8 +187,11 @@ if (-not (Test-BunMinVersion $verifiedBunVer $MinBunVersion)) {
 Write-Host "Using Bun $verifiedBunVer"
 
 function Write-LauncherShim([string]$TargetCli) {
+  if ($TargetCli -match '[\x00\r\n]') {
+    throw "Unsafe newline or null byte in launcher target path."
+  }
   New-Item -ItemType Directory -Path $BinDir -Force | Out-Null
-  $escaped = $TargetCli.Replace('"', '""')
+  $escaped = $TargetCli.Replace('%', '%%').Replace('"', '""')
   $shimBody = "@echo off`r`nbun `"$escaped`" %*`r`n"
   if (Test-Path -LiteralPath $ShimPath) {
     $existing = [System.IO.File]::ReadAllText($ShimPath)

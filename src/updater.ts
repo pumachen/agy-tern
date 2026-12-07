@@ -284,8 +284,11 @@ export function linkLauncher(
   mkdirSync(binDir, { recursive: true });
   chmodSyncBestEffort(targetCli, 0o755, platform);
   if (platform === 'win32') {
+    if (/[\0\r\n]/.test(targetCli)) {
+      throw new Error('Unsafe newline or null byte in launcher target path.');
+    }
     const shimPath = join(binDir, 'agy-tern.cmd');
-    const escapedTarget = targetCli.replace(/"/g, '""');
+    const escapedTarget = targetCli.replace(/%/g, '%%').replace(/"/g, '""');
     const shimBody = `@echo off\r\nbun "${escapedTarget}" %*\r\n`;
     if (existsSync(shimPath)) {
       const existing = readFileSync(shimPath, 'utf8');
